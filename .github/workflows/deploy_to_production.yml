@@ -56,6 +56,8 @@ jobs:
         run: dotnet build --configuration Release --no-restore
 
       - name: Publish
+        env:
+          SEQ_API_KEY: ${{ secrets.PRODUCTION_SEQ_API_KEY }}
         run: |
           dotnet publish --configuration Release --output ./publish
           # Ship the migration scripts + runner so the deploy can apply pending
@@ -66,6 +68,11 @@ jobs:
           sed -i "s|PRODUCTION_REDIS_CONNECTION|${{ secrets.PRODUCTION_REDIS_CONNECTION }}|g" ./publish/appsettings.json
           sed -i "s/XAI_API_KEY/${{ secrets.XAI_API_KEY }}/g" ./publish/appsettings.json
           sed -i "s/OPENAI_API_KEY/${{ secrets.OPENAI_API_KEY }}/g" ./publish/appsettings.json
+          if [ -z "$SEQ_API_KEY" ]; then
+            echo "::warning::PRODUCTION_SEQ_API_KEY is empty; keeping the Seq API-key placeholder."
+          else
+            sed -i "s|seq-api-key-placeholder|$SEQ_API_KEY|g" ./publish/appsettings.json
+          fi
           COMMIT_HASH=$(git rev-parse --short HEAD)
           BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           VERSION_INFO="$COMMIT_HASH ($BUILD_DATE)"
