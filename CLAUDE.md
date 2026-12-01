@@ -128,7 +128,7 @@ grandfathering question if a future bulk import reintroduces pre-cap accounts.
 ### Environment-Specific Settings
 - Development settings in `appsettings.Development.json`
 - Local development settings in `appsettings.Local.json` (git-ignored)
-- Production secrets should be replaced in `appsettings.json` (placeholders: `PRODUCTION_MYSQL_PASSWORD`, `PRODUCTION_SYMMETRIC_SECURITY_KEY`, `PRODUCTION_REDIS_CONNECTION`, `XAI_API_KEY`, and the Apple `AppStore` keys: `APPLE_BUNDLE_ID`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID`, `APPLE_APP_STORE_PRIVATE_KEY`)
+- Production secrets should be replaced in `appsettings.json` (placeholders: `PRODUCTION_MYSQL_PASSWORD`, `PRODUCTION_SYMMETRIC_SECURITY_KEY`, `PRODUCTION_REDIS_CONNECTION`, `XAI_API_KEY`, `seq-api-key-placeholder` from `PRODUCTION_SEQ_API_KEY`, and the Apple `AppStore` keys: `APPLE_BUNDLE_ID`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID`, `APPLE_APP_STORE_PRIVATE_KEY`)
 
 ## LLM Integration
 
