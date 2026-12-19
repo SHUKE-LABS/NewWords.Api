@@ -40,6 +40,29 @@ namespace NewWords.Api.Controllers
         }
 
         /// <summary>
+        /// Looks up the explanation for a tapped word without adding it to the current user's list.
+        /// </summary>
+        /// <param name="request">The word and language pair to explain.</param>
+        /// <returns>The shared explanation and whether it is already in the user's list.</returns>
+        [HttpPost]
+        public async Task<ApiResult<LookupWordResponse>> Lookup(AddWordRequest request)
+        {
+            var userId = currentUser.Id;
+            if (userId == 0)
+            {
+                throw new BusinessException("User not authenticated or ID not found.");
+            }
+
+            var result = await vocabularyService.LookupWordAsync(
+                userId,
+                request.WordText,
+                request.LearningLanguage,
+                request.ExplanationLanguage);
+
+            return new SuccessfulResult<LookupWordResponse>(result);
+        }
+
+        /// <summary>
         /// Adds a new word to the current user's list.
         /// </summary>
         /// <param name="addWordRequest">The word details to add.</param>
