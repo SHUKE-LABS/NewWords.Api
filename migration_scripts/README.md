@@ -116,6 +116,12 @@ then wait at least one worker cycle (30 min) and re-check the count. Whatever is
 the deploy runs is deleted by this migration — those users must re-add the word, which now either
 returns a real explanation or fails.
 
+### 12: Email Verification
+This migration adds `Users.EmailVerified` (default `0`) and creates the
+`EmailVerificationToken` table. Tokens contain only a SHA-256 hash of the single-use link token,
+expire after 24 hours, and are indexed by user and creation time for the three-per-hour send
+limit. The migration is idempotent and is applied by the deploy runner before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

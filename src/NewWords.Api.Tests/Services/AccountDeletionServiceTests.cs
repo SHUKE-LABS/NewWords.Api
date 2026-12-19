@@ -23,6 +23,7 @@ public class AccountDeletionServiceTests
     private readonly Mock<IRepositoryBase<QueryHistory>> _queryHistoryRepository = new();
     private readonly Mock<IUserWordRepository> _userWordRepository = new();
     private readonly Mock<IRepositoryBase<UserEntitlement>> _entitlementRepository = new();
+    private readonly Mock<IRepositoryBase<EmailVerificationToken>> _emailVerificationTokenRepository = new();
     private readonly Mock<IStoryRepository> _storyRepository = new();
     private readonly Mock<IRepositoryBase<StoryWord>> _storyWordRepository = new();
     private readonly Mock<IRepositoryBase<UserFavoriteStory>> _favoriteRepository = new();
@@ -40,6 +41,7 @@ public class AccountDeletionServiceTests
         SetupDelete(_settingsRepository);
         SetupDelete(_queryHistoryRepository);
         SetupDelete(_entitlementRepository);
+        SetupDelete(_emailVerificationTokenRepository);
         SetupDelete(_storyWordRepository);
         SetupDelete(_favoriteRepository);
         SetupDelete(_storyReadRepository);
@@ -115,6 +117,8 @@ public class AccountDeletionServiceTests
             It.IsAny<Expression<Func<QueryHistory, bool>>>()), Times.Once);
         _entitlementRepository.Verify(repository => repository.DeleteAsync(
             It.IsAny<Expression<Func<UserEntitlement, bool>>>()), Times.Once);
+        _emailVerificationTokenRepository.Verify(repository => repository.DeleteAsync(
+            It.IsAny<Expression<Func<EmailVerificationToken, bool>>>()), Times.Once);
         _userRepository.Verify(repository => repository.DeleteAsync(user), Times.Once);
 
         favoriteFilters.Should().HaveCount(2);
@@ -210,6 +214,7 @@ public class AccountDeletionServiceTests
             _queryHistoryRepository.Object,
             _userWordRepository.Object,
             _entitlementRepository.Object,
+            _emailVerificationTokenRepository.Object,
             _storyRepository.Object,
             _storyWordRepository.Object,
             _favoriteRepository.Object,

@@ -4,7 +4,9 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Moq;
+using NewWords.Api.Exceptions;
 using NewWords.Api.Services.interfaces;
 using NewWords.Api.Controllers;
 using Xunit;
@@ -52,12 +54,91 @@ public class AccountControllerTests
         typeof(AccountController).GetCustomAttribute<AuthorizeAttribute>().Should().NotBeNull();
     }
 
+    [Fact]
+    public async Task SendVerificationEmail_ForwardsAuthenticatedUserId()
+    {
+        var accountService = new Mock<IAccountService>();
+        var deletionService = new Mock<IAccountDeletionService>();
+        var emailVerificationService = new Mock<IEmailVerificationService>();
+        var controller = CreateController(
+            accountService,
+            deletionService,
+            "42",
+            emailVerificationService);
+
+        var result = await controller.SendVerificationEmail(CancellationToken.None);
+
+        result.Successful.Should().BeTrue();
+        emailVerificationService.Verify(
+            service => service.SendVerificationEmailAsync(42, CancellationToken.None),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifyEmail_ReturnsHtmlSuccessPage()
+    {
+        var accountService = new Mock<IAccountService>();
+        var deletionService = new Mock<IAccountDeletionService>();
+        var emailVerificationService = new Mock<IEmailVerificationService>();
+        var controller = CreateController(
+            accountService,
+            deletionService,
+            "42",
+            emailVerificationService);
+
+        var result = await controller.VerifyEmail("raw-token", CancellationToken.None);
+
+        var content = result.Should().BeOfType<ContentResult>().Subject;
+        content.ContentType.Should().Be("text/html; charset=utf-8");
+        content.Content.Should().Contain("Your NewWords email has been verified.");
+        emailVerificationService.Verify(
+            service => service.VerifyEmailAsync("raw-token", CancellationToken.None),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifyEmail_HandlesBusinessFailureAsEscapedHtml()
+    {
+        var accountService = new Mock<IAccountService>();
+        var deletionService = new Mock<IAccountDeletionService>();
+        var emailVerificationService = new Mock<IEmailVerificationService>();
+        emailVerificationService
+            .Setup(service => service.VerifyEmailAsync("bad-token", CancellationToken.None))
+            .ThrowsAsync(new BusinessException("<invalid token>"));
+        var controller = CreateController(
+            accountService,
+            deletionService,
+            "42",
+            emailVerificationService);
+
+        var result = await controller.VerifyEmail("bad-token", CancellationToken.None);
+
+        var content = result.Should().BeOfType<ContentResult>().Subject;
+        content.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        content.Content.Should().Contain("&lt;invalid token&gt;");
+    }
+
+    [Fact]
+    public void VerifyEmail_IsAnonymousAndProducesHtml()
+    {
+        var method = typeof(AccountController).GetMethod(nameof(AccountController.VerifyEmail));
+
+        method.Should().NotBeNull();
+        method!.GetCustomAttribute<AllowAnonymousAttribute>().Should().NotBeNull();
+        method.GetCustomAttribute<ProducesAttribute>()!.ContentTypes.Should().Contain("text/html");
+    }
+
     private static AccountController CreateController(
         Mock<IAccountService> accountService,
         Mock<IAccountDeletionService> deletionService,
-        string userId)
+        string userId,
+        Mock<IEmailVerificationService>? emailVerificationService = null)
     {
-        var controller = new AccountController(accountService.Object, deletionService.Object)
+        var controller = new AccountController(
+            accountService.Object,
+            deletionService.Object,
+            emailVerificationService?.Object ?? Mock.Of<IEmailVerificationService>(),
+            Mock.Of<ILogger<AccountController>>())
         {
             ControllerContext = new ControllerContext
             {

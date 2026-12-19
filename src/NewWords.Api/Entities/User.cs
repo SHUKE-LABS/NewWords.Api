@@ -18,6 +18,13 @@ namespace NewWords.Api.Entities
         /// User's email address (Unique, Required). Used for login.
         /// </summary>
         public string Email { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Whether the user has verified ownership of the email address (0 or 1).
+        /// </summary>
+        [SugarColumn(IsNullable = false)]
+        public int EmailVerified { get; set; }
+
         public string Salt { get; init; } = string.Empty;
         public string Gravatar { get; init; } = string.Empty;
 

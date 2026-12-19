@@ -16,6 +16,11 @@ namespace NewWords.Api.Models.DTOs.User
         public string Email { get; set; } = string.Empty;
 
         /// <summary>
+        /// Whether the user's email address has been verified (0 or 1).
+        /// </summary>
+        public int EmailVerified { get; set; }
+
+        /// <summary>
         /// User's native language code (e.g., "zh-CN", "en-US").
         /// </summary>
         public string NativeLanguage { get; set; } = string.Empty;

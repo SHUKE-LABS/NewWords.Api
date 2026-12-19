@@ -4,6 +4,7 @@
 -------------------------|--------------|------|---------|---------
  Id                      | int          | NO   |         |
  Email                   | varchar(200) | NO   |         |
+ EmailVerified           | tinyint      | NO   | 0       | 1 after the account's email is verified
  Gravatar                | varchar(255) | YES  |         |
  Salt                    | varchar(64)  | NO   |         |
  PasswordHash            | varchar(200) | NO   |         |

@@ -26,6 +26,7 @@ namespace NewWords.Api.Services
             {
                 UserId = user.Id,
                 Email = user.Email,
+                EmailVerified = user.EmailVerified,
                 NativeLanguage = user.NativeLanguage,
                 CurrentLearningLanguage = user.CurrentLearningLanguage,
                 CreatedAt = user.CreatedAt

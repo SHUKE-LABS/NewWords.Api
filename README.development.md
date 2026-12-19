@@ -80,6 +80,24 @@ compose Redis/Seq connections:
 `E6420_SHARED_DEV_DB_PASSWORD` is a placeholder only. Get the real shared password from the source
 documented above and keep it in the git-ignored `appsettings.Local.json` on the development machine.
 
+Email verification uses the following `EmailVerification` settings:
+
+```json
+{
+  "EmailVerification": {
+    "ApiKey": "your-resend-api-key",
+    "FromAddress": "verified-sender@example.com",
+    "FromName": "NewWords",
+    "VerificationUrl": "https://localhost:5001/Account/VerifyEmail"
+  }
+}
+```
+
+`ApiKey` is a Resend API key and `FromAddress` must be a sender verified in Resend. Keep both
+values local or in deployment configuration; never commit them. Production deploys read the
+`PRODUCTION_RESEND_API_KEY` repository secret and the `PRODUCTION_EMAIL_FROM_ADDRESS` repository
+variable.
+
 To start the isolated local MySQL fallback explicitly, run `docker compose up -d db` and use a
 separate local configuration. The shared example does not connect to that container.
 
@@ -100,9 +118,11 @@ DRY_RUN=1 bash migration_scripts/apply_migrations.sh
 unset MYSQL_HOST MYSQL_PORT MYSQL_USER MYSQL_DB MYSQL_PASSWORD
 ```
 
-Run the same `DRY_RUN=1` check against xps and e6420; their pending sets must match. The expected
-pending entry is `11_word_explanations_drop_pending_status.sql`. A dry run executes nothing, and
-migration 11 must remain pending until the maintainer decision recorded in `shukebeta/devops#38`.
+Run the same `DRY_RUN=1` check against xps and e6420; their pending sets must match. The known
+pre-existing pending entry is `11_word_explanations_drop_pending_status.sql`. A dry run executes
+nothing, and migration 11 must remain pending until the maintainer decision recorded in
+`shukebeta/devops#38`; the email-verification migration 12 is a separate schema change to apply
+with its deployment.
 
 ## Stopping Services
 
