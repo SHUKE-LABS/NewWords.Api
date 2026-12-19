@@ -34,6 +34,8 @@ public static class ServiceExtensions
         services.AddSingleton<IAppStoreTransactionClient, AppStoreTransactionClient>();
         services.AddSingleton<IAppleTransactionVerifier, AppleTransactionVerifier>();
         services.AddSingleton<IAppStoreService, AppStoreService>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IWordLookupRateLimiter, WordLookupRateLimiter>();
         services.AddSingleton<IVocabularyService, VocabularyService>();
         services.AddSingleton<IStoryService, StoryService>();
         services.AddHostedService<StoryGenerationBackgroundService>();

@@ -13,6 +13,7 @@ using NewWords.Api.Constants;
 using Api.Framework;
 using LLM;
 using LLM.Models;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NewWords.Api.Repositories;
 using SqlSugar;
@@ -32,6 +33,7 @@ namespace NewWords.Api.Tests.Services
         private readonly Mock<ISqlSugarClient> _dbMock = new();
         private readonly Mock<ITenant> _tenantMock = new();
         private readonly Mock<IEntitlementService> _entitlementServiceMock = new();
+        private readonly Mock<IWordLookupRateLimiter> _lookupRateLimiterMock = new();
 
         public VocabularyServiceTests()
         {
@@ -47,9 +49,12 @@ namespace NewWords.Api.Tests.Services
             // block every add (0 >= 0), breaking the unrelated add-word tests.
             _entitlementServiceMock.Setup(e => e.FreeWordCap).Returns(EntitlementConstants.DefaultFreeWordCap);
             _entitlementServiceMock.Setup(e => e.IsPremiumAsync(It.IsAny<int>())).ReturnsAsync(false);
+
+            // Default lookup rate-limiter posture: allow lookups.
+            _lookupRateLimiterMock.Setup(r => r.TryAcquire(It.IsAny<int>())).Returns(true);
         }
 
-        private VocabularyService CreateService() => new(
+        private VocabularyService CreateService(IWordLookupRateLimiter? rateLimiter = null) => new(
             _dbMock.Object,
             _languageServiceMock.Object,
             _configServiceMock.Object,
@@ -58,7 +63,8 @@ namespace NewWords.Api.Tests.Services
             _wordExplanationRepoMock.Object,
             _queryHistoryRepoMock.Object,
             _userWordRepoMock.Object,
-            _entitlementServiceMock.Object
+            _entitlementServiceMock.Object,
+            rateLimiter ?? _lookupRateLimiterMock.Object
         );
 
         // ---- EnsureCanonicalWordAsync (direct calls; formerly reflection) ----
@@ -688,6 +694,288 @@ namespace NewWords.Api.Tests.Services
             var service = CreateService();
             var result = service.ExtractCanonicalWordFromMarkdown(markdown);
             result.Should().Be(expected);
+        }
+
+        // ---- LookupWordAsync (issue #63) ----
+
+        [Fact]
+        public async Task LookupWordAsync_NewWord_PersistsSharedExplanation_WithoutUserWord_ThenAddReusesWithoutSecondLlmCall()
+        {
+            // Arrange: stateful in-memory backing lists so Lookup -> Add exercises real cache reuse.
+            SetupLanguageNames();
+            var collections = new List<WordCollection>();
+            var explanations = new List<WordExplanation>();
+            var userWords = new List<UserWord>();
+            long nextCollectionId = 1;
+            long nextExplanationId = 1;
+
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordCollection, bool>> expr, string? _) =>
+                    collections.FirstOrDefault(expr.Compile()));
+            _wordCollectionRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()))
+                .ReturnsAsync((WordCollection wc) =>
+                {
+                    wc.Id = nextCollectionId++;
+                    collections.Add(wc);
+                    return wc.Id;
+                });
+
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> expr, string? _) =>
+                    explanations.FirstOrDefault(expr.Compile()));
+            _wordExplanationRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()))
+                .ReturnsAsync((WordExplanation we) =>
+                {
+                    we.Id = nextExplanationId++;
+                    explanations.Add(we);
+                    return we.Id;
+                });
+
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<UserWord, bool>> expr, string? _) =>
+                    userWords.FirstOrDefault(expr.Compile()));
+            _userWordRepoMock.Setup(r => r.InsertAsync(It.IsAny<UserWord>()))
+                .ReturnsAsync((UserWord uw) =>
+                {
+                    userWords.Add(uw);
+                    return true;
+                });
+
+            var llmCallCount = 0;
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationWithFallbackAsync("apple", "Chinese", "English"))
+                .ReturnsAsync(() =>
+                {
+                    llmCallCount++;
+                    return new ExplanationResult
+                    {
+                        IsSuccess = true,
+                        Markdown = "**apple**\nA fruit.",
+                        ModelName = "fake:model"
+                    };
+                });
+
+            var service = CreateService();
+
+            // Act 1: Lookup with mixed case and surrounding punctuation.
+            var lookupResult = await service.LookupWordAsync(1, "  \"Apple!\"  ", "en", "zh");
+
+            // Assert 1: explanation stored, no UserWord created, no entitlement call, inMyList=false.
+            lookupResult.InMyList.Should().BeFalse();
+            lookupResult.Explanation.WordText.Should().Be("apple");
+            lookupResult.Explanation.MarkdownExplanation.Should().Be("**apple**\nA fruit.");
+            collections.Should().ContainSingle(wc => wc.WordText == "apple");
+            explanations.Should().ContainSingle(we => we.WordText == "apple");
+            userWords.Should().BeEmpty();
+            llmCallCount.Should().Be(1);
+            _entitlementServiceMock.Verify(e => e.IsPremiumAsync(It.IsAny<int>()), Times.Never);
+            _entitlementServiceMock.VerifyGet(e => e.FreeWordCap, Times.Never);
+
+            // Act 2: Follow-up Add reuses cached explanation and creates the UserWord.
+            var added = await service.AddUserWordAsync(1, "apple", "en", "zh");
+
+            // Assert 2: same explanation ID, UserWord created, still only 1 LLM call.
+            added.Id.Should().Be(lookupResult.Explanation.Id);
+            userWords.Should().ContainSingle(uw => uw.UserId == 1 && uw.WordExplanationId == added.Id);
+            llmCallCount.Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task LookupWordAsync_CacheHit_SkipsLlm_AndReportsInMyList(bool ownedByUser)
+        {
+            // Arrange
+            SetupLanguageNames();
+            var localWord = new WordCollection { Id = 5, WordText = "apple", DeletedAt = null };
+            var explanation = new WordExplanation
+            {
+                Id = 100, WordCollectionId = 5, WordText = "apple",
+                LearningLanguage = "en", ExplanationLanguage = "zh",
+                MarkdownExplanation = "**apple** cached",
+            };
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(localWord);
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(explanation);
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(ownedByUser
+                    ? new UserWord { UserId = 1, WordCollectionId = 5, WordExplanationId = 100 }
+                    : null);
+
+            var service = CreateService();
+
+            // Act
+            var result = await service.LookupWordAsync(1, "Apple,", "en", "zh");
+
+            // Assert
+            result.Explanation.Id.Should().Be(100);
+            result.InMyList.Should().Be(ownedByUser);
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationWithFallbackAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+            _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Never);
+            _userWordRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserWord>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task LookupWordAsync_MissCanonicalizesToExistingOwnedExplanation_ReturnsInMyListTrue()
+        {
+            // Arrange: user taps typo "applw" (local miss). AI canonicalizes to "apple", which
+            // already exists in WordCollection/WordExplanations AND is owned by this user.
+            SetupLanguageNames();
+            var canonicalCollection = new WordCollection { Id = 5, WordText = "apple", DeletedAt = null };
+            var canonicalExplanation = new WordExplanation
+            {
+                Id = 100, WordCollectionId = 5, WordText = "apple",
+                LearningLanguage = "en", ExplanationLanguage = "zh",
+                MarkdownExplanation = "**apple**\nA fruit.",
+            };
+            var ownedUserWord = new UserWord { UserId = 1, WordCollectionId = 5, WordExplanationId = 100 };
+
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordCollection, bool>> expr, string? _) =>
+                    expr.Compile()(canonicalCollection) ? canonicalCollection : null);
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> expr, string? _) =>
+                    expr.Compile()(canonicalExplanation) ? canonicalExplanation : null);
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<UserWord, bool>> expr, string? _) =>
+                    expr.Compile()(ownedUserWord) ? ownedUserWord : null);
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationWithFallbackAsync("applw", "Chinese", "English"))
+                .ReturnsAsync(new ExplanationResult
+                {
+                    IsSuccess = true,
+                    Markdown = "**apple**\nCorrected.",
+                    ModelName = "fake:model"
+                });
+
+            var service = CreateService();
+
+            // Act
+            var result = await service.LookupWordAsync(1, "applw", "en", "zh");
+
+            // Assert: inMyList must still be queried against final explanation.Id and return true.
+            result.Explanation.Id.Should().Be(100);
+            result.InMyList.Should().BeTrue();
+            _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task LookupWordAsync_61stLookupWithinHour_ThrowsRateLimitError_WithoutLlmCall()
+        {
+            // Arrange: use the real limiter with default 60/hour config.
+            SetupLanguageNames();
+            var localWord = new WordCollection { Id = 5, WordText = "apple", DeletedAt = null };
+            var explanation = new WordExplanation
+            {
+                Id = 100, WordCollectionId = 5, WordText = "apple",
+                LearningLanguage = "en", ExplanationLanguage = "zh",
+                MarkdownExplanation = "**apple** cached",
+            };
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(localWord);
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(explanation);
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((UserWord?)null);
+
+            var config = new ConfigurationBuilder().Build();
+            var realLimiter = new WordLookupRateLimiter(config, TimeProvider.System);
+            var service = CreateService(realLimiter);
+
+            // Act: first 60 lookups succeed; 61st is rate-limited.
+            for (var i = 0; i < 60; i++)
+            {
+                await service.LookupWordAsync(1, "apple", "en", "zh");
+            }
+
+            var act = () => service.LookupWordAsync(1, "apple", "en", "zh");
+
+            // Assert
+            var ex = await act.Should().ThrowAsync<BusinessException>();
+            ex.Which.ErrorCode.Should().Be(VocabularyConstants.LookupRateLimitExceededErrorCode);
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationWithFallbackAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task LookupWordAsync_FreeUserAtCap_Succeeds_AndDoesNotTouchEntitlementOrUserWords()
+        {
+            // Arrange: free user already at cap looks up an uncached word.
+            SetupLanguageNames();
+            _entitlementServiceMock.Setup(e => e.FreeWordCap).Returns(1);
+            _entitlementServiceMock.Setup(e => e.IsPremiumAsync(1)).ReturnsAsync(false);
+            _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(500);
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((WordCollection?)null);
+            _wordCollectionRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()))
+                .ReturnsAsync(5L);
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((WordExplanation?)null);
+            _wordExplanationRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()))
+                .ReturnsAsync(100L);
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationWithFallbackAsync("apple", "Chinese", "English"))
+                .ReturnsAsync(new ExplanationResult { IsSuccess = true, Markdown = "**apple**\nA fruit.", ModelName = "fake:model" });
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((UserWord?)null);
+
+            var service = CreateService();
+
+            // Act
+            var result = await service.LookupWordAsync(1, "apple", "en", "zh");
+
+            // Assert
+            result.Explanation.Id.Should().Be(100L);
+            result.InMyList.Should().BeFalse();
+            _entitlementServiceMock.Verify(e => e.IsPremiumAsync(It.IsAny<int>()), Times.Never);
+            _entitlementServiceMock.VerifyGet(e => e.FreeWordCap, Times.Never);
+            _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Never);
+            _userWordRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserWord>()), Times.Never);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("   ")]
+        [InlineData("...")]
+        [InlineData("\"!?!\"")]
+        public async Task LookupWordAsync_EmptyOrPunctuationOnly_ThrowsWithoutConsumingQuotaOrLlm(string input)
+        {
+            var service = CreateService();
+
+            var act = () => service.LookupWordAsync(1, input, "en", "zh");
+
+            await act.Should().ThrowAsync<BusinessException>();
+            _lookupRateLimiterMock.Verify(r => r.TryAcquire(It.IsAny<int>()), Times.Never);
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationWithFallbackAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        }
+
+        [Theory]
+        [InlineData("  \"Apple!\"  ", "apple")]
+        [InlineData("(well-known),", "well-known")]
+        [InlineData("don't!", "don't")]
+        [InlineData("“你好。”", "你好")]
+        [InlineData("etc.", "etc")]
+        [InlineData("...", "")]
+        [InlineData("   ", "")]
+        [InlineData("", "")]
+        public void NormalizeWord_StripsCaseAndSurroundingPunctuation_PreservesInternal(string input, string expected)
+        {
+            VocabularyService.NormalizeWord(input).Should().Be(expected);
         }
     }
 }

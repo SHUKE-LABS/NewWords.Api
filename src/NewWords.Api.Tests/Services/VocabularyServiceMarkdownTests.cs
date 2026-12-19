@@ -24,8 +24,9 @@ namespace NewWords.Api.Tests.Services
             var qhRepo = new Mock<IRepositoryBase<NewWords.Api.Entities.QueryHistory>>().Object;
             var uwRepo = new Mock<NewWords.Api.Repositories.IUserWordRepository>().Object;
             var entitlementMock = new Mock<NewWords.Api.Services.interfaces.IEntitlementService>().Object;
+            var rateLimiterMock = new Mock<NewWords.Api.Services.interfaces.IWordLookupRateLimiter>().Object;
 
-            return new VocabularyService(dbMock, languageServiceMock, configMock, loggerMock, wcRepo, weRepo, qhRepo, uwRepo, entitlementMock);
+            return new VocabularyService(dbMock, languageServiceMock, configMock, loggerMock, wcRepo, weRepo, qhRepo, uwRepo, entitlementMock, rateLimiterMock);
         }
 
         [Theory]
