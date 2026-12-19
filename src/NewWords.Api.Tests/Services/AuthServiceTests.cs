@@ -154,5 +154,40 @@ namespace NewWords.Api.Tests.Services
             await act.Should().ThrowAsync<Exception>();
             _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Never);
         }
+
+        [Fact]
+        public async Task LoginAsync_AfterHardDeletion_ThrowsUserNotFound()
+        {
+            SetupLookup(null);
+
+            var service = CreateService();
+            var act = () => service.LoginAsync(
+                new LoginRequest { Email = "deleted@example.com", Password = "password" }, JwtConfig);
+
+            await act.Should().ThrowAsync<Exception>().WithMessage("User not found");
+        }
+
+        [Fact]
+        public async Task RegisterAsync_AllowsEmailAfterHardDeletion()
+        {
+            _userRepoMock.Setup(repository => repository.GetByEmailAsync("deleted@example.com"))
+                .ReturnsAsync((User?)null);
+            _userRepoMock.Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()))
+                .ReturnsAsync(1);
+
+            var request = new RegisterRequest
+            {
+                Email = "deleted@example.com",
+                Password = "new-password",
+                NativeLanguage = "en-US",
+                LearningLanguage = "zh-CN"
+            };
+
+            var session = await CreateService().RegisterAsync(request, JwtConfig);
+
+            session.Token.Should().NotBeNullOrWhiteSpace();
+            _userRepoMock.Verify(repository => repository.InsertReturnIdentityAsync(
+                It.Is<User>(user => user.Email == "deleted@example.com")), Times.Once);
+        }
     }
 }
