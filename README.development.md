@@ -1,6 +1,7 @@
 # Local Development Guide
 
-This guide helps you set up a local development environment for NewWords.Api using Docker Compose.
+This guide helps you set up a local development environment for NewWords.Api. MySQL is provided by
+the shared e6420 dev/test database; Docker Compose provides the local Redis and Seq services.
 
 ## Prerequisites
 
@@ -10,9 +11,9 @@ This guide helps you set up a local development environment for NewWords.Api usi
 
 ## Quick Start
 
-1. Start the infrastructure services:
+1. Start the local supporting services:
 ```bash
-docker compose up -d
+docker compose up -d redis seq
 ```
 
 2. Create your local configuration:
@@ -27,20 +28,26 @@ dotnet run --project src/NewWords.Api --launch-profile Local
 
 ## Services
 
-The docker-compose stack provides three services:
+The shared e6420 server provides the MySQL dev/test database. Docker Compose provides Redis and Seq
+for the Local profile. The compose `db` service remains available only as an offline/isolated MySQL
+fallback; it is not used by the shared configuration below.
 
 | Service | URL | Description |
 |---------|-----|-------------|
-| MySQL | `127.0.0.1:3306` | Database server |
+| MySQL | `e6420.shukebeta.eu.org:6316` | Shared dev/test database |
 | Redis | `127.0.0.1:6379` | Cache server |
 | Seq | http://localhost:5341 | Log viewer UI |
 
 ### Accessing Services
 
-**MySQL** (use the dev credentials):
+**MySQL** (shared e6420 dev/test database):
 ```bash
-mysql -h 127.0.0.1 -P 3306 -u newwords -pnewwordspw newwords
+mysql -h e6420.shukebeta.eu.org -P 6316 -u default_user -p NewWords
 ```
+
+Enter the password at the prompt. It is the shared credential documented in
+`shukebeta/devops`'s `runbooks/shared-dev-db.md` and stored in `~/mysql-server/hp16/.env` on
+e6420. Never put it in a command, committed configuration, or documentation.
 
 **Redis**:
 ```bash
@@ -51,12 +58,13 @@ redis-cli -h 127.0.0.1 -p 6379 ping
 
 ## Configuration
 
-The `appsettings.Local.json.example` file contains the connection strings for the docker services:
+The `appsettings.Local.json.example` file contains the shared MySQL connection and the local
+compose Redis/Seq connections:
 
 ```json
 {
   "DatabaseConnectionOptions": {
-    "ConnectionString": "Server=127.0.0.1;Port=3306;Database=newwords;User Id=newwords;Password=newwordspw;Charset=utf8mb4;",
+    "ConnectionString": "Server=e6420.shukebeta.eu.org;Port=6316;Database=NewWords;User Id=default_user;Password=E6420_SHARED_DEV_DB_PASSWORD;Charset=utf8mb4;",
     "DbType": "MySql",
     "ApplicationName": "NewWords"
   },
@@ -69,45 +77,57 @@ The `appsettings.Local.json.example` file contains the connection strings for th
 }
 ```
 
-Note: `127.0.0.1` is used instead of `localhost` for MySQL to avoid connection protocol issues on some systems.
+`E6420_SHARED_DEV_DB_PASSWORD` is a placeholder only. Get the real shared password from the source
+documented above and keep it in the git-ignored `appsettings.Local.json` on the development machine.
+
+To start the isolated local MySQL fallback explicitly, run `docker compose up -d db` and use a
+separate local configuration. The shared example does not connect to that container.
 
 ## Database Migrations
 
-Database migration scripts are located in `migration_scripts/`. Apply them manually:
+Database migration scripts are located in `migration_scripts/`. Inspect the shared database with
+the ledger-aware runner; do not pipe the raw SQL files or an unbounded shell loop into e6420.
 
 ```bash
-mysql -h 127.0.0.1 -P 3306 -u newwords -pnewwordspw newwords < migration_scripts/01_analyze_duplicates.sql
-mysql -h 127.0.0.1 -P 3306 -u newwords -pnewwordspw newwords < migration_scripts/02_merge_duplicates.sql
-# ... etc for each migration file
+export MYSQL_HOST=e6420.shukebeta.eu.org
+export MYSQL_PORT=6316
+export MYSQL_USER=default_user
+export MYSQL_DB=NewWords
+read -r -s -p "Shared MySQL password: " MYSQL_PASSWORD
+printf '\n'
+export MYSQL_PASSWORD
+DRY_RUN=1 bash migration_scripts/apply_migrations.sh
+unset MYSQL_HOST MYSQL_PORT MYSQL_USER MYSQL_DB MYSQL_PASSWORD
 ```
 
-Or apply all migrations at once:
-```bash
-for f in migration_scripts/*.sql; do
-  mysql -h 127.0.0.1 -P 3306 -u newwords -pnewwordspw newwords < "$f"
-done
-```
+Run the same `DRY_RUN=1` check against xps and e6420; their pending sets must match. The expected
+pending entry is `11_word_explanations_drop_pending_status.sql`. A dry run executes nothing, and
+migration 11 must remain pending until the maintainer decision recorded in `shukebeta/devops#38`.
 
 ## Stopping Services
 
-Stop all services:
+Stop the compose services:
 ```bash
 docker compose down
 ```
 
-Stop and remove volumes (clears all data):
+Stop and remove local compose volumes (clears local data):
 ```bash
 docker compose down -v
 ```
 
 ## Troubleshooting
 
-**Port already in use**: If port 3306, 6379, or 5341 is already in use, modify the port mappings in `docker-compose.yml`.
+**Port already in use**: If the local MySQL fallback's port 3306, Redis port 6379, or Seq port 5341
+is already in use, modify the port mappings in `docker-compose.yml`.
 
-**Connection refused**: Ensure services are running with `docker compose ps`.
+**Connection refused**: Check Redis and Seq with `docker compose ps`; for MySQL, check LAN/Tailscale
+reachability to `e6420.shukebeta.eu.org:6316`.
 
 **Data persistence**: Data is stored in Docker volumes. Use `docker compose down -v` to reset.
 
 ## Security Note
 
-The credentials in `.env.example` and `appsettings.Local.json.example` are for **development only**. Do not use these credentials in production.
+The e6420 password is intentionally absent from `.env.example` and `appsettings.Local.json.example`.
+Use the documented source and keep the real value local; do not use the shared dev credential in
+production.

@@ -76,7 +76,7 @@
     "ProjectPrefix": "newwords.api"
   },
   "DatabaseConnectionOptions": {
-    "ConnectionString": "server=127.0.0.1; port=3306; uid=newwords; password=newwordspw; database=newwords; charset=utf8mb4;",
+    "ConnectionString": "Server=e6420.shukebeta.eu.org;Port=6316;Database=NewWords;User Id=default_user;Password=E6420_SHARED_DEV_DB_PASSWORD;Charset=utf8mb4;",
     "DbType":"MySql",
     "ApplicationName": "NewWords"
   }
