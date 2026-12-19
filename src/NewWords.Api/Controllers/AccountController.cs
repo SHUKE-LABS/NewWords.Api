@@ -1,6 +1,8 @@
 using System.Security.Claims;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using NewWords.Api.Models.DTOs.User;
 using NewWords.Api.Services.interfaces;
 using Api.Framework.Result;
@@ -11,8 +13,15 @@ namespace NewWords.Api.Controllers
     [Authorize]
     public class AccountController(
         IAccountService accountService,
-        IAccountDeletionService accountDeletionService) : BaseController
+        IAccountDeletionService accountDeletionService,
+        IEmailVerificationService emailVerificationService,
+        ILogger<AccountController> logger) : BaseController
     {
+        private const string VerificationSuccessPage =
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Email verified</title></head>" +
+            "<body><h1>Email verified</h1><p>Your NewWords email has been verified.</p>" +
+            "<p><a href='https://newwords.shukebeta.com'>Open NewWords</a></p></body></html>";
+
         /// <summary>
         /// Updates the current user's language preferences.
         /// </summary>
@@ -37,6 +46,55 @@ namespace NewWords.Api.Controllers
         }
 
         /// <summary>
+        /// Sends a single-use verification link to the authenticated user's email address.
+        /// </summary>
+        [HttpPost]
+        public async Task<ApiResult> SendVerificationEmail(CancellationToken cancellationToken)
+        {
+            var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(userIdString, out var userId))
+            {
+                throw new BusinessException("Invalid user ID.");
+            }
+
+            await emailVerificationService.SendVerificationEmailAsync(userId, cancellationToken);
+            return Success("Verification email sent.");
+        }
+
+        /// <summary>
+        /// Consumes a verification link. The result is an HTML page because this action is opened
+        /// directly by a browser from the email message.
+        /// </summary>
+        [AllowAnonymous]
+        [HttpGet]
+        [Produces("text/html")]
+        public async Task<IActionResult> VerifyEmail(
+            [FromQuery] string? token,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                await emailVerificationService.VerifyEmailAsync(token ?? string.Empty, cancellationToken);
+                return Content(VerificationSuccessPage, "text/html; charset=utf-8");
+            }
+            catch (BusinessException exception)
+            {
+                return VerificationFailurePage(
+                    exception.Message,
+                    exception.ErrorCode,
+                    StatusCodes.Status400BadRequest);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Unexpected email verification failure");
+                return VerificationFailurePage(
+                    "An unexpected error occurred while verifying your email. Please try again later.",
+                    500,
+                    StatusCodes.Status500InternalServerError);
+            }
+        }
+
+        /// <summary>
         /// Permanently deletes the authenticated user's account and personal data.
         /// </summary>
         [HttpDelete("/account/delete")]
@@ -52,6 +110,26 @@ namespace NewWords.Api.Controllers
             return success
                 ? Success("Account and personal data deleted successfully.")
                 : Fail("Account not found or deletion failed.");
+        }
+
+        private static ContentResult VerificationFailurePage(string message, int errorCode, int statusCode)
+        {
+            var encodedMessage = HtmlEncoder.Default.Encode(message);
+            var page = string.Concat(
+                "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
+                "<title>Email verification failed</title></head><body>",
+                "<h1>Email verification failed</h1><p>",
+                encodedMessage,
+                "</p><p>Error code: ",
+                errorCode,
+                "</p><p><a href='https://newwords.shukebeta.com'>Open NewWords</a>",
+                "</p></body></html>");
+            return new ContentResult
+            {
+                Content = page,
+                ContentType = "text/html; charset=utf-8",
+                StatusCode = statusCode,
+            };
         }
     }
 }

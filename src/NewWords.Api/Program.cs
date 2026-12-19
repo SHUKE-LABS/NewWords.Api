@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using NewWords.Api.Extensions;
+using NewWords.Api.Models;
 using NewWords.Api.Models.DTOs;
 using NLog.Web;
 using Swashbuckle.AspNetCore.SwaggerGen;
@@ -80,8 +81,11 @@ builder.Services.AddSqlSugarSetup(builder.Configuration.GetSection("DatabaseConn
 builder.Services.AddExceptionHandler<NewWords.Api.Exceptions.AppExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddCors(SetupCors(builder));
+builder.Services.Configure<EmailVerificationOptions>(
+    builder.Configuration.GetSection(EmailVerificationOptions.SectionName));
 ConfigAuthentication(builder);
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddAutoMapper(
     NewWords.Api.MappingProfiles.AutoMapperConfiguration.ApplyRecursionGuard,
     typeof(NewWords.Api.MappingProfiles.SettingsMappingProfile));

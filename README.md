@@ -48,3 +48,17 @@ non-null and still in the future; otherwise they are **free**.
   `X/cap` indicator.
 
 Store receipt verification (which populates the entitlement row) is a separate ticket.
+
+## Email verification
+
+Authenticated users can request a verification link with `POST /Account/SendVerificationEmail`.
+The browser link is `GET /Account/VerifyEmail?token=...`; tokens are single-use, expire after 24
+hours, and are limited to three sends per user per hour. `GET /User/MyProfile` exposes the
+client-facing `emailVerified` flag.
+
+Configure the Resend provider with `EmailVerification:ApiKey`, `EmailVerification:FromAddress`,
+`EmailVerification:FromName`, and `EmailVerification:VerificationUrl`. The API key and sender
+address are deployment settings, not repository contents.
+
+NewWords currently has no email-change endpoint; if one is added later, it must reset
+`emailVerified` and invalidate outstanding verification tokens.

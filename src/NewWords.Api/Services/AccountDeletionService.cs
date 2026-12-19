@@ -14,6 +14,7 @@ public class AccountDeletionService(
     IRepositoryBase<QueryHistory> queryHistoryRepository,
     IUserWordRepository userWordRepository,
     IRepositoryBase<UserEntitlement> entitlementRepository,
+    IRepositoryBase<EmailVerificationToken> emailVerificationTokenRepository,
     IStoryRepository storyRepository,
     IRepositoryBase<StoryWord> storyWordRepository,
     IRepositoryBase<UserFavoriteStory> favoriteRepository,
@@ -60,6 +61,7 @@ public class AccountDeletionService(
             await userSettingsRepository.DeleteAsync(settings => settings.UserId == userId);
             await queryHistoryRepository.DeleteAsync(history => history.UserId == userId);
             await entitlementRepository.DeleteAsync(entitlement => entitlement.UserId == userId);
+            await emailVerificationTokenRepository.DeleteAsync(token => token.UserId == userId);
 
             var userDeleted = await userRepository.DeleteAsync(user);
             if (!userDeleted)

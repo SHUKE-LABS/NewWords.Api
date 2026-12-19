@@ -57,6 +57,12 @@
     "CacheExpiryMinutes": 1,
     "VerificationIntervalHours": 1
   },
+  "EmailVerification": {
+    "ApiKey": "your-resend-api-key",
+    "FromAddress": "verified-sender@example.com",
+    "FromName": "NewWords Local",
+    "VerificationUrl": "https://localhost:5001/Account/VerifyEmail"
+  },
   "Testing": {
     "GooglePlayTestMode": true,
     "MockGooglePlayResponses": true,
