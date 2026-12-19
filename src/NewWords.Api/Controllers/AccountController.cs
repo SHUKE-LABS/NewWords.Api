@@ -9,7 +9,9 @@ using NewWords.Api.Exceptions;
 namespace NewWords.Api.Controllers
 {
     [Authorize]
-    public class AccountController(IAccountService accountService) : BaseController
+    public class AccountController(
+        IAccountService accountService,
+        IAccountDeletionService accountDeletionService) : BaseController
     {
         /// <summary>
         /// Updates the current user's language preferences.
@@ -32,6 +34,24 @@ namespace NewWords.Api.Controllers
             }
 
             return Success("Languages updated successfully.");
+        }
+
+        /// <summary>
+        /// Permanently deletes the authenticated user's account and personal data.
+        /// </summary>
+        [HttpDelete("/account/delete")]
+        public async Task<ApiResult> DeleteAccount()
+        {
+            var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(userIdString, out var userId))
+            {
+                throw new BusinessException("Invalid user ID.");
+            }
+
+            var success = await accountDeletionService.DeleteAccountAsync(userId);
+            return success
+                ? Success("Account and personal data deleted successfully.")
+                : Fail("Account not found or deletion failed.");
         }
     }
 }

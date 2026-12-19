@@ -23,6 +23,9 @@ public static class ServiceExtensions
         services.AddSingleton<IUserRepository, UserRepository>();
         services.AddSingleton<IUserService, UserService>();
         services.AddSingleton<IAccountService, AccountService>();
+        services.AddSingleton<IStoryRepository, StoryRepository>();
+        services.AddSingleton<IAccountDeletionService, AccountDeletionService>();
+        services.AddSingleton<IExternalLoginTokenRevocationHook, NoOpExternalLoginTokenRevocationHook>();
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddSingleton<IEntitlementService, EntitlementService>();
