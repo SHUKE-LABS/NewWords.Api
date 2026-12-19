@@ -12,6 +12,7 @@ using System.Globalization;
 using System.Diagnostics;
 using NewWords.Api.Constants;
 using NewWords.Api.Exceptions;
+using NewWords.Api.Models.DTOs.Vocabulary;
 
 namespace NewWords.Api.Services
 {
@@ -24,7 +25,8 @@ namespace NewWords.Api.Services
         IRepositoryBase<WordExplanation> wordExplanationRepository,
         IRepositoryBase<QueryHistory> queryHistoryRepository,
         IUserWordRepository userWordRepository,
-        IEntitlementService entitlementService)
+        IEntitlementService entitlementService,
+        IWordLookupRateLimiter lookupRateLimiter)
         : IVocabularyService
     {
         // Handles WordExplanation entities
@@ -56,15 +58,8 @@ namespace NewWords.Api.Services
         {
             var overallStopwatch = Stopwatch.StartNew();
             var normalizeMs = 0d;
-            var localWordLookupMs = 0d;
-            var localExplanationLookupMs = 0d;
-            var llmTotalMs = 0d;
-            var canonicalExtractMs = 0d;
-            var transactionMs = 0d;
             var userWordMs = 0d;
-            var modelName = string.Empty;
-            var llmSuccess = false;
-            var usedLocalExplanation = false;
+            var metrics = new ExplanationPipelineMetrics();
             logger.LogInformation("Starting AddUserWordAsync for user {UserId}, word '{WordText}', learning: {LearningLanguage}, explanation: {ExplanationLanguage}",
                 userId, wordText, learningLanguageCode, explanationLanguageCode);
 
@@ -77,31 +72,7 @@ namespace NewWords.Api.Services
                 normalizeStopwatch.Stop();
                 normalizeMs = Math.Round(normalizeStopwatch.Elapsed.TotalMilliseconds, 1);
 
-                var localWordLookupStopwatch = Stopwatch.StartNew();
-                var localWord = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == wordTextTrimmed && wc.DeletedAt == null);
-                localWordLookupStopwatch.Stop();
-                localWordLookupMs = Math.Round(localWordLookupStopwatch.Elapsed.TotalMilliseconds, 1);
-
-                WordExplanation? explanation = null;
-                long wordCollectionId = 0;
-                string canonicalWord = wordTextTrimmed;
-
-                if (localWord != null)
-                {
-                    var localExplanationLookupStopwatch = Stopwatch.StartNew();
-                    explanation = await wordExplanationRepository.GetFirstOrDefaultAsync(we =>
-                        we.WordCollectionId == localWord.Id &&
-                        we.LearningLanguage == learningLanguageCode &&
-                        we.ExplanationLanguage == explanationLanguageCode);
-                    localExplanationLookupStopwatch.Stop();
-                    localExplanationLookupMs = Math.Round(localExplanationLookupStopwatch.Elapsed.TotalMilliseconds, 1);
-
-                    if (explanation != null)
-                    {
-                        wordCollectionId = localWord.Id;
-                        usedLocalExplanation = true;
-                    }
-                }
+                var explanation = await FindLocalExplanationAsync(wordTextTrimmed, learningLanguageCode, explanationLanguageCode, metrics);
 
                 // Free-word-cap gate (issue #37). Enforced here — after the explanation for this
                 // exact language pair is resolved, before any LLM call — so cost protection holds.
@@ -112,72 +83,15 @@ namespace NewWords.Api.Services
                 // distinct WordExplanationId and is correctly gated.
                 await EnforceFreeWordCapAsync(userId, explanation?.Id);
 
-                ExplanationResult? aiResult = null;
                 if (explanation == null)
                 {
-                    logger.LogInformation("No local explanation found for word '{WordText}', calling AI service", wordTextTrimmed);
-
-                    var llmStopwatch = Stopwatch.StartNew();
-                    try
-                    {
-                        aiResult = await InvokeAiServiceAsync(wordTextTrimmed, explanationLanguageName, learningLanguageName);
-                        llmStopwatch.Stop();
-                        llmTotalMs = Math.Round(llmStopwatch.Elapsed.TotalMilliseconds, 1);
-                        llmSuccess = aiResult?.IsSuccess ?? false;
-                        modelName = aiResult?.ModelName ?? string.Empty;
-                        logger.LogInformation("AI call completed in {ElapsedMs}ms for word '{WordText}', success: {Success}",
-                            llmStopwatch.ElapsedMilliseconds, wordTextTrimmed, llmSuccess);
-                    }
-                    catch (Exception ex)
-                    {
-                        llmStopwatch.Stop();
-                        llmTotalMs = Math.Round(llmStopwatch.Elapsed.TotalMilliseconds, 1);
-                        logger.LogWarning(ex, "AI call threw after {ElapsedMs}ms for word '{WordText}'; the add will fail",
-                            llmStopwatch.ElapsedMilliseconds, wordTextTrimmed);
-                        aiResult = new ExplanationResult { IsSuccess = false, ErrorMessage = ex.Message };
-                    }
-
-                    var aiSuccess = aiResult != null && aiResult.IsSuccess && !string.IsNullOrWhiteSpace(aiResult.Markdown);
-                    if (!aiSuccess)
-                    {
-                        // An add either returns a real explanation or fails (issue #52). Throw before the
-                        // transaction opens so nothing at all is persisted -- no placeholder explanation,
-                        // no word collection entry, no user word.
-                        logger.LogWarning("AI explanation unavailable for '{WordText}': {ErrorMessage}. Failing the add",
-                            wordTextTrimmed, aiResult?.ErrorMessage ?? "empty response");
-                        throw new BusinessException("Could not generate an explanation for this word right now. Please try again.");
-                    }
-
-                    var canonicalExtractStopwatch = Stopwatch.StartNew();
-                    canonicalWord = ExtractCanonicalWordFromMarkdown(aiResult!.Markdown!);
-                    if (string.IsNullOrWhiteSpace(canonicalWord)) canonicalWord = wordTextTrimmed;
-                    canonicalExtractStopwatch.Stop();
-                    canonicalExtractMs = Math.Round(canonicalExtractStopwatch.Elapsed.TotalMilliseconds, 1);
-
-                    var transactionStopwatch = Stopwatch.StartNew();
-                    try
-                    {
-                        await TransactionHelper.ExecuteInTransactionAsync(db, async () =>
-                        {
-                            wordCollectionId = await _HandleWordCollection(wordTextTrimmed, canonicalWord);
-                            explanation = await _HandleExplanation(canonicalWord, learningLanguageCode, explanationLanguageCode, wordCollectionId, aiResult);
-                        }, logger);
-                        transactionStopwatch.Stop();
-                        transactionMs = Math.Round(transactionStopwatch.Elapsed.TotalMilliseconds, 1);
-                    }
-                    catch (Exception ex)
-                    {
-                        transactionStopwatch.Stop();
-                        transactionMs = Math.Round(transactionStopwatch.Elapsed.TotalMilliseconds, 1);
-                        logger.LogError(ex, "Database transaction block failed for word '{WordText}'", wordTextTrimmed);
-                        throw;
-                    }
-                }
-
-                if (explanation == null)
-                {
-                    logger.LogError("Explanation unexpectedly null after DB transaction for word '{WordText}'", wordTextTrimmed);
-                    throw new InvalidOperationException("Explanation is null after expected creation");
+                    explanation = await GenerateAndPersistExplanationAsync(
+                        wordTextTrimmed,
+                        learningLanguageCode,
+                        explanationLanguageCode,
+                        learningLanguageName,
+                        explanationLanguageName,
+                        metrics);
                 }
 
                 var userWordStopwatch = Stopwatch.StartNew();
@@ -194,17 +108,17 @@ namespace NewWords.Api.Services
                     userId,
                     wordTextTrimmed,
                     normalizeMs,
-                    localWordLookupMs,
-                    localExplanationLookupMs,
-                    llmTotalMs,
-                    canonicalExtractMs,
-                    transactionMs,
+                    metrics.LocalWordLookupMs,
+                    metrics.LocalExplanationLookupMs,
+                    metrics.LlmTotalMs,
+                    metrics.CanonicalExtractMs,
+                    metrics.TransactionMs,
                     userWordMs,
                     Math.Round(overallStopwatch.Elapsed.TotalMilliseconds, 1),
-                    modelName,
+                    metrics.ModelName,
                     true,
-                    llmSuccess,
-                    usedLocalExplanation);
+                    metrics.LlmSuccess,
+                    metrics.UsedLocalExplanation);
                 logger.LogInformation("AddUserWordAsync completed successfully in {ElapsedMs}ms for user {UserId}, word '{WordText}'",
                     overallStopwatch.ElapsedMilliseconds, userId, wordTextTrimmed);
 
@@ -218,21 +132,183 @@ namespace NewWords.Api.Services
                     userId,
                     wordText,
                     normalizeMs,
-                    localWordLookupMs,
-                    localExplanationLookupMs,
-                    llmTotalMs,
-                    canonicalExtractMs,
-                    transactionMs,
+                    metrics.LocalWordLookupMs,
+                    metrics.LocalExplanationLookupMs,
+                    metrics.LlmTotalMs,
+                    metrics.CanonicalExtractMs,
+                    metrics.TransactionMs,
                     userWordMs,
                     Math.Round(overallStopwatch.Elapsed.TotalMilliseconds, 1),
-                    modelName,
+                    metrics.ModelName,
                     false,
-                    llmSuccess,
-                    usedLocalExplanation);
+                    metrics.LlmSuccess,
+                    metrics.UsedLocalExplanation);
                 logger.LogError(ex, "AddUserWordAsync failed after {ElapsedMs}ms for user {UserId}, word '{WordText}'",
                     overallStopwatch.ElapsedMilliseconds, userId, wordText);
                 throw;
             }
+        }
+
+        public async Task<LookupWordResponse> LookupWordAsync(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode)
+        {
+            var normalizedWord = NormalizeWord(wordText);
+            if (string.IsNullOrEmpty(normalizedWord))
+            {
+                throw new BusinessException("Please enter a valid word.");
+            }
+
+            if (!lookupRateLimiter.TryAcquire(userId))
+            {
+                logger.LogInformation("Word lookup rate limit exceeded for user {UserId}", userId);
+                throw new BusinessException(
+                    "Too many word lookups. Please try again later.",
+                    VocabularyConstants.LookupRateLimitExceededErrorCode);
+            }
+
+            var learningLanguageName = configurationService.GetLanguageName(learningLanguageCode)!;
+            var explanationLanguageName = configurationService.GetLanguageName(explanationLanguageCode)!;
+            var metrics = new ExplanationPipelineMetrics();
+
+            var explanation = await FindLocalExplanationAsync(normalizedWord, learningLanguageCode, explanationLanguageCode, metrics)
+                ?? await GenerateAndPersistExplanationAsync(
+                    normalizedWord,
+                    learningLanguageCode,
+                    explanationLanguageCode,
+                    learningLanguageName,
+                    explanationLanguageName,
+                    metrics);
+
+            // Always check ownership against the resolved explanation ID: even on a local miss,
+            // canonicalization or a concurrent insert can return an existing row the user owns.
+            var inMyList = await userWordRepository.GetFirstOrDefaultAsync(uw =>
+                uw.UserId == userId && uw.WordExplanationId == explanation.Id) != null;
+
+            return new LookupWordResponse
+            {
+                Explanation = explanation,
+                InMyList = inMyList
+            };
+        }
+
+        private async Task<WordExplanation?> FindLocalExplanationAsync(
+            string normalizedWord,
+            string learningLanguageCode,
+            string explanationLanguageCode,
+            ExplanationPipelineMetrics metrics)
+        {
+            var localWordLookupStopwatch = Stopwatch.StartNew();
+            var localWord = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == normalizedWord && wc.DeletedAt == null);
+            localWordLookupStopwatch.Stop();
+            metrics.LocalWordLookupMs = Math.Round(localWordLookupStopwatch.Elapsed.TotalMilliseconds, 1);
+
+            if (localWord == null)
+            {
+                return null;
+            }
+
+            var localExplanationLookupStopwatch = Stopwatch.StartNew();
+            var explanation = await wordExplanationRepository.GetFirstOrDefaultAsync(we =>
+                we.WordCollectionId == localWord.Id &&
+                we.LearningLanguage == learningLanguageCode &&
+                we.ExplanationLanguage == explanationLanguageCode);
+            localExplanationLookupStopwatch.Stop();
+            metrics.LocalExplanationLookupMs = Math.Round(localExplanationLookupStopwatch.Elapsed.TotalMilliseconds, 1);
+
+            if (explanation != null)
+            {
+                metrics.UsedLocalExplanation = true;
+            }
+
+            return explanation;
+        }
+
+        private async Task<WordExplanation> GenerateAndPersistExplanationAsync(
+            string normalizedWord,
+            string learningLanguageCode,
+            string explanationLanguageCode,
+            string learningLanguageName,
+            string explanationLanguageName,
+            ExplanationPipelineMetrics metrics)
+        {
+            logger.LogInformation("No local explanation found for word '{WordText}', calling AI service", normalizedWord);
+
+            ExplanationResult? aiResult;
+            var llmStopwatch = Stopwatch.StartNew();
+            try
+            {
+                aiResult = await InvokeAiServiceAsync(normalizedWord, explanationLanguageName, learningLanguageName);
+                llmStopwatch.Stop();
+                metrics.LlmTotalMs = Math.Round(llmStopwatch.Elapsed.TotalMilliseconds, 1);
+                metrics.LlmSuccess = aiResult?.IsSuccess ?? false;
+                metrics.ModelName = aiResult?.ModelName ?? string.Empty;
+                logger.LogInformation("AI call completed in {ElapsedMs}ms for word '{WordText}', success: {Success}",
+                    llmStopwatch.ElapsedMilliseconds, normalizedWord, metrics.LlmSuccess);
+            }
+            catch (Exception ex)
+            {
+                llmStopwatch.Stop();
+                metrics.LlmTotalMs = Math.Round(llmStopwatch.Elapsed.TotalMilliseconds, 1);
+                logger.LogWarning(ex, "AI call threw after {ElapsedMs}ms for word '{WordText}'; the request will fail",
+                    llmStopwatch.ElapsedMilliseconds, normalizedWord);
+                aiResult = new ExplanationResult { IsSuccess = false, ErrorMessage = ex.Message };
+            }
+
+            var aiSuccess = aiResult != null && aiResult.IsSuccess && !string.IsNullOrWhiteSpace(aiResult.Markdown);
+            if (!aiSuccess)
+            {
+                // Return a real explanation or fail (issue #52). Throw before the transaction opens
+                // so nothing at all is persisted -- no placeholder explanation, no word collection
+                // entry, no user word.
+                logger.LogWarning("AI explanation unavailable for '{WordText}': {ErrorMessage}. Failing the request",
+                    normalizedWord, aiResult?.ErrorMessage ?? "empty response");
+                throw new BusinessException("Could not generate an explanation for this word right now. Please try again.");
+            }
+
+            var canonicalExtractStopwatch = Stopwatch.StartNew();
+            var canonicalWord = ExtractCanonicalWordFromMarkdown(aiResult!.Markdown!);
+            if (string.IsNullOrWhiteSpace(canonicalWord)) canonicalWord = normalizedWord;
+            canonicalExtractStopwatch.Stop();
+            metrics.CanonicalExtractMs = Math.Round(canonicalExtractStopwatch.Elapsed.TotalMilliseconds, 1);
+
+            WordExplanation? explanation = null;
+            var transactionStopwatch = Stopwatch.StartNew();
+            try
+            {
+                await TransactionHelper.ExecuteInTransactionAsync(db, async () =>
+                {
+                    var wordCollectionId = await _HandleWordCollection(normalizedWord, canonicalWord);
+                    explanation = await _HandleExplanation(canonicalWord, learningLanguageCode, explanationLanguageCode, wordCollectionId, aiResult);
+                }, logger);
+                transactionStopwatch.Stop();
+                metrics.TransactionMs = Math.Round(transactionStopwatch.Elapsed.TotalMilliseconds, 1);
+            }
+            catch (Exception ex)
+            {
+                transactionStopwatch.Stop();
+                metrics.TransactionMs = Math.Round(transactionStopwatch.Elapsed.TotalMilliseconds, 1);
+                logger.LogError(ex, "Database transaction block failed for word '{WordText}'", normalizedWord);
+                throw;
+            }
+
+            if (explanation == null)
+            {
+                logger.LogError("Explanation unexpectedly null after DB transaction for word '{WordText}'", normalizedWord);
+                throw new InvalidOperationException("Explanation is null after expected creation");
+            }
+
+            return explanation;
+        }
+
+        private sealed class ExplanationPipelineMetrics
+        {
+            public double LocalWordLookupMs { get; set; }
+            public double LocalExplanationLookupMs { get; set; }
+            public double LlmTotalMs { get; set; }
+            public double CanonicalExtractMs { get; set; }
+            public double TransactionMs { get; set; }
+            public string ModelName { get; set; } = string.Empty;
+            public bool LlmSuccess { get; set; }
+            public bool UsedLocalExplanation { get; set; }
         }
 
     /// <summary>
@@ -597,12 +673,30 @@ namespace NewWords.Api.Services
         }
 
         /// <summary>
-        /// Normalize word text for consistent comparisons and storage
+        /// Normalize word text for consistent comparisons and storage by trimming surrounding
+        /// whitespace and punctuation and lowercasing while preserving internal punctuation.
         /// </summary>
-        private static string NormalizeWord(string word)
+        internal static string NormalizeWord(string word)
         {
             if (string.IsNullOrWhiteSpace(word)) return string.Empty;
-            return word.Trim().ToLowerInvariant();
+
+            var trimmed = word.Trim();
+            var start = 0;
+            var end = trimmed.Length - 1;
+
+            while (start <= end && (char.IsWhiteSpace(trimmed[start]) || char.IsPunctuation(trimmed[start])))
+            {
+                start++;
+            }
+
+            while (end >= start && (char.IsWhiteSpace(trimmed[end]) || char.IsPunctuation(trimmed[end])))
+            {
+                end--;
+            }
+
+            return start > end
+                ? string.Empty
+                : trimmed.Substring(start, end - start + 1).ToLowerInvariant();
         }
 
         /// <summary>
