@@ -473,17 +473,18 @@ namespace NewWords.Api.Services
 
         public async Task<IList<WordExplanation>> MemoriesAsync(int userId, string localTimezone)
         {
+            TimeZoneInfo timeZone = _GetTimeZone(localTimezone);
             var earliest = await userWordRepository.GetFirstOrDefaultAsync(uw => uw.UserId == userId, "CreatedAt");
             if (earliest == null) return new List<WordExplanation>();
 
             var memories = new List<WordExplanation>();
-            var timestampList = _GetTimestamps(earliest.CreatedAt, localTimezone);
+            var dayWindows = _GetTimestamps(earliest.CreatedAt, timeZone, DateTimeOffset.UtcNow);
 
-            foreach (var timestamp in timestampList)
+            foreach (var window in dayWindows)
             {
                 var wordExplanation = await db.Queryable<WordExplanation>()
                     .RightJoin<UserWord>((we, uw) => we.Id == uw.WordExplanationId)
-                    .Where((we, uw) => uw.UserId == userId && uw.CreatedAt >= timestamp && uw.CreatedAt < timestamp + 86400)
+                    .Where((we, uw) => uw.UserId == userId && uw.CreatedAt >= window.Start && uw.CreatedAt < window.NextStart)
                     .OrderBy((we, uw) => uw.CreatedAt)
                     .Select((we, uw) => new WordExplanation()
                     {
@@ -502,15 +503,24 @@ namespace NewWords.Api.Services
 
         public async Task<IList<WordExplanation>> MemoriesOnAsync(int userId, string localTimezone, string yyyyMMdd)
         {
-            // Get the specified time zone
-            TimeZoneInfo timeZone = TimeZoneInfo.FindSystemTimeZoneById(localTimezone);
-            // Parse the date string to a DateTime object
-            var dayStartTimestamp = DateTimeOffset.ParseExact(yyyyMMdd, "yyyyMMdd", CultureInfo.InvariantCulture)
-                .GetDayStartTimestamp(timeZone);
+            TimeZoneInfo timeZone = _GetTimeZone(localTimezone);
+            if (string.IsNullOrWhiteSpace(yyyyMMdd) ||
+                !DateTime.TryParseExact(
+                    yyyyMMdd,
+                    "yyyyMMdd",
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.None,
+                    out var date))
+            {
+                throw new BusinessException(
+                    $"Invalid date format '{yyyyMMdd}'. Expected format: yyyyMMdd (e.g. 20250212).");
+            }
+
+            var dayWindow = _GetDayWindow(DateOnly.FromDateTime(date), timeZone);
 
             var words = await db.Queryable<WordExplanation>()
                 .RightJoin<UserWord>((we, uw) => we.Id == uw.WordExplanationId)
-                .Where((we, uw) => uw.UserId == userId && uw.CreatedAt >= dayStartTimestamp && uw.CreatedAt < dayStartTimestamp + 86400)
+                .Where((we, uw) => uw.UserId == userId && uw.CreatedAt >= dayWindow.Start && uw.CreatedAt < dayWindow.NextStart)
                 .OrderBy((we, uw) => uw.CreatedAt)
                 .Select((we, uw) => new WordExplanation()
                 {
@@ -853,31 +863,103 @@ namespace NewWords.Api.Services
             }
         }
 
-        private static long[] _GetTimestamps(long initialUnixTimestamp, string timeZoneId)
+        private static TimeZoneInfo _GetTimeZone(string? localTimezone)
         {
-            var targetTimeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-            var startDate = initialUnixTimestamp.ToDateTimeOffset(targetTimeZone);
-            var today = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, targetTimeZone);
+            if (string.IsNullOrWhiteSpace(localTimezone))
+            {
+                throw new BusinessException("localTimezone is required.");
+            }
 
-            var timestamps = new List<long>();
+            var timeZoneId = localTimezone.Trim();
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                throw new BusinessException($"Unknown local timezone '{localTimezone}'.");
+            }
+            catch (InvalidTimeZoneException)
+            {
+                throw new BusinessException($"Invalid local timezone '{localTimezone}'.");
+            }
+            catch (ArgumentException)
+            {
+                throw new BusinessException($"Invalid local timezone '{localTimezone}'.");
+            }
+        }
+
+        internal static (long Start, long NextStart)[] _GetTimestamps(
+            long initialUnixTimestamp,
+            TimeZoneInfo targetTimeZone,
+            DateTimeOffset now)
+        {
+            DateOnly startDate = DateOnly.FromDateTime(initialUnixTimestamp.ToDateTimeOffset(targetTimeZone).Date);
+            DateOnly today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, targetTimeZone).Date);
+
+            var dayWindows = new List<(long Start, long NextStart)>();
 
             // Add spaced repetition intervals optimized for vocabulary learning
             var dayIntervals = new[] { 0, 1, 3, 7, 14, 30, 60, 90, 180, 365 }; // today, yesterday, 3 days, 1 week, 2 weeks, 1 month, 2 months, 3 months, 6 months, 1 year
 
             foreach (var daysAgo in dayIntervals)
             {
-                var targetDate = today.AddDays(-daysAgo);
+                DateOnly targetDate = today.AddDays(-daysAgo);
 
-                // Only include if the target date is after the user started using the app
+                // Compare local calendar dates so the current time of day cannot drop
+                // the first memory bucket when the user started later on that date.
                 if (targetDate >= startDate)
                 {
-                    timestamps.Add(targetDate.GetDayStartTimestamp(targetTimeZone));
+                    dayWindows.Add(_GetDayWindow(targetDate, targetTimeZone));
                 }
             }
 
-            // Note: today and yesterday are now included in dayIntervals with proper filtering
+            return dayWindows.OrderBy(window => window.Start).ToArray();
+        }
 
-            return timestamps.OrderBy(t => t).ToArray();
+        /// <summary>
+        /// Creates the half-open Unix-second window for one local calendar date.
+        /// </summary>
+        internal static (long Start, long NextStart) _GetDayWindow(DateOnly date, TimeZoneInfo timeZone)
+        {
+            DateOnly nextDate;
+            try
+            {
+                nextDate = date.AddDays(1);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                throw new BusinessException($"Date '{date:yyyyMMdd}' has no next calendar day.");
+            }
+
+            return (
+                _GetLocalDateStartTimestamp(date, timeZone),
+                _GetLocalDateStartTimestamp(nextDate, timeZone));
+        }
+
+        private static long _GetLocalDateStartTimestamp(DateOnly date, TimeZoneInfo timeZone)
+        {
+            var localDateTime = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+
+            // Some zones move clocks forward at midnight. Move to the first valid
+            // local instant instead of losing the calendar day altogether.
+            while (timeZone.IsInvalidTime(localDateTime))
+            {
+                localDateTime = localDateTime.AddSeconds(1);
+            }
+
+            TimeSpan offset;
+            if (timeZone.IsAmbiguousTime(localDateTime))
+            {
+                // The larger offset maps this local instant to the earlier UTC instant.
+                offset = timeZone.GetAmbiguousTimeOffsets(localDateTime).Max();
+            }
+            else
+            {
+                offset = timeZone.GetUtcOffset(localDateTime);
+            }
+
+            return new DateTimeOffset(localDateTime, offset).ToUnixTimeSeconds();
         }
 
         public async Task<Models.DTOs.Vocabulary.ExplanationsResponse> GetAllExplanationsForWordAsync(

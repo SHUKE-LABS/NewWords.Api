@@ -977,5 +977,75 @@ namespace NewWords.Api.Tests.Services
         {
             VocabularyService.NormalizeWord(input).Should().Be(expected);
         }
+
+        [Fact]
+        public void GetDayWindow_UsesNextCalendarDayOnAucklandSpringForward()
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+
+            var window = VocabularyService._GetDayWindow(new DateOnly(2025, 9, 28), timeZone);
+
+            (window.NextStart - window.Start).Should().Be(23 * 60 * 60);
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.Start), timeZone)
+                .Date.Should().Be(new DateTime(2025, 9, 28));
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.NextStart), timeZone)
+                .Date.Should().Be(new DateTime(2025, 9, 29));
+        }
+
+        [Fact]
+        public void GetDayWindow_UsesNextCalendarDayOnAucklandFallBack()
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+
+            var window = VocabularyService._GetDayWindow(new DateOnly(2026, 4, 5), timeZone);
+
+            (window.NextStart - window.Start).Should().Be(25 * 60 * 60);
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.Start), timeZone)
+                .Date.Should().Be(new DateTime(2026, 4, 5));
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.NextStart), timeZone)
+                .Date.Should().Be(new DateTime(2026, 4, 6));
+        }
+
+        [Fact]
+        public void GetTimestamps_UsesLocalCalendarDateForStartFilter()
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+            var earliest = new DateTimeOffset(2026, 12, 17, 20, 0, 0, TimeSpan.FromHours(13))
+                .ToUnixTimeSeconds();
+            var now = new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(13));
+            var expectedStart = VocabularyService._GetDayWindow(new DateOnly(2026, 12, 17), timeZone).Start;
+
+            var windows = VocabularyService._GetTimestamps(earliest, timeZone, now);
+
+            windows.Should().Contain(window => window.Start == expectedStart);
+        }
+
+        [Fact]
+        public async Task MemoriesAsync_UnknownTimezone_ThrowsClearBusinessException()
+        {
+            var service = CreateService();
+
+            var act = () => service.MemoriesAsync(1, "Not/A-Timezone");
+
+            var exception = await act.Should().ThrowAsync<BusinessException>();
+            exception.Which.Message.Should().Contain("Unknown local timezone");
+            _userWordRepoMock.Verify(r => r.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserWord, bool>>>(), "CreatedAt"), Times.Never);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" ")]
+        [InlineData("20240230")]
+        [InlineData("2024-02-01")]
+        public async Task MemoriesOnAsync_InvalidDate_ThrowsClearBusinessException(string yyyyMMdd)
+        {
+            var service = CreateService();
+
+            var act = () => service.MemoriesOnAsync(1, "UTC", yyyyMMdd);
+
+            var exception = await act.Should().ThrowAsync<BusinessException>();
+            exception.Which.Message.Should().Contain("Invalid date format");
+        }
     }
 }
