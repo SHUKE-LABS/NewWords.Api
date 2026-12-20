@@ -1020,6 +1020,35 @@ namespace NewWords.Api.Tests.Services
             windows.Should().Contain(window => window.Start == expectedStart);
         }
 
+        [Theory]
+        [InlineData(2025, 9, 28, 23)]
+        [InlineData(2026, 4, 5, 25)]
+        public void GetTimestamps_UsesSameDstWindowAsMemoriesOn_WithHalfOpenBoundaries(
+            int year,
+            int month,
+            int day,
+            int expectedHours)
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+            var dstDate = new DateOnly(year, month, day);
+            var expected = VocabularyService._GetDayWindow(dstDate, timeZone);
+            var nextDayNoon = dstDate.AddDays(1).ToDateTime(new TimeOnly(12, 0), DateTimeKind.Unspecified);
+            var now = new DateTimeOffset(nextDayNoon, timeZone.GetUtcOffset(nextDayNoon));
+
+            var windows = VocabularyService._GetTimestamps(expected.Start, timeZone, now);
+
+            var actual = windows.Single(window => window.Start == expected.Start);
+            actual.Should().Be(expected);
+            (actual.NextStart - actual.Start).Should().Be(expectedHours * 60 * 60);
+
+            Func<long, bool> inWindow = timestamp =>
+                timestamp >= actual.Start && timestamp < actual.NextStart;
+            inWindow(actual.Start).Should().BeTrue();
+            inWindow(actual.NextStart - 1).Should().BeTrue();
+            inWindow(actual.Start - 1).Should().BeFalse();
+            inWindow(actual.NextStart).Should().BeFalse();
+        }
+
         [Fact]
         public async Task MemoriesAsync_UnknownTimezone_ThrowsClearBusinessException()
         {
