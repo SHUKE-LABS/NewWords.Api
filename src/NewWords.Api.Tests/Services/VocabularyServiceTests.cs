@@ -977,5 +977,104 @@ namespace NewWords.Api.Tests.Services
         {
             VocabularyService.NormalizeWord(input).Should().Be(expected);
         }
+
+        [Fact]
+        public void GetDayWindow_UsesNextCalendarDayOnAucklandSpringForward()
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+
+            var window = VocabularyService._GetDayWindow(new DateOnly(2025, 9, 28), timeZone);
+
+            (window.NextStart - window.Start).Should().Be(23 * 60 * 60);
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.Start), timeZone)
+                .Date.Should().Be(new DateTime(2025, 9, 28));
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.NextStart), timeZone)
+                .Date.Should().Be(new DateTime(2025, 9, 29));
+        }
+
+        [Fact]
+        public void GetDayWindow_UsesNextCalendarDayOnAucklandFallBack()
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+
+            var window = VocabularyService._GetDayWindow(new DateOnly(2026, 4, 5), timeZone);
+
+            (window.NextStart - window.Start).Should().Be(25 * 60 * 60);
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.Start), timeZone)
+                .Date.Should().Be(new DateTime(2026, 4, 5));
+            TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(window.NextStart), timeZone)
+                .Date.Should().Be(new DateTime(2026, 4, 6));
+        }
+
+        [Fact]
+        public void GetTimestamps_UsesLocalCalendarDateForStartFilter()
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+            var earliest = new DateTimeOffset(2026, 12, 17, 20, 0, 0, TimeSpan.FromHours(13))
+                .ToUnixTimeSeconds();
+            var now = new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(13));
+            var expectedStart = VocabularyService._GetDayWindow(new DateOnly(2026, 12, 17), timeZone).Start;
+
+            var windows = VocabularyService._GetTimestamps(earliest, timeZone, now);
+
+            windows.Should().Contain(window => window.Start == expectedStart);
+        }
+
+        [Theory]
+        [InlineData(2025, 9, 28, 23)]
+        [InlineData(2026, 4, 5, 25)]
+        public void GetTimestamps_UsesSameDstWindowAsMemoriesOn_WithHalfOpenBoundaries(
+            int year,
+            int month,
+            int day,
+            int expectedHours)
+        {
+            var timeZone = TimeZoneInfo.FindSystemTimeZoneById("Pacific/Auckland");
+            var dstDate = new DateOnly(year, month, day);
+            var expected = VocabularyService._GetDayWindow(dstDate, timeZone);
+            var nextDayNoon = dstDate.AddDays(1).ToDateTime(new TimeOnly(12, 0), DateTimeKind.Unspecified);
+            var now = new DateTimeOffset(nextDayNoon, timeZone.GetUtcOffset(nextDayNoon));
+
+            var windows = VocabularyService._GetTimestamps(expected.Start, timeZone, now);
+
+            var actual = windows.Single(window => window.Start == expected.Start);
+            actual.Should().Be(expected);
+            (actual.NextStart - actual.Start).Should().Be(expectedHours * 60 * 60);
+
+            Func<long, bool> inWindow = timestamp =>
+                timestamp >= actual.Start && timestamp < actual.NextStart;
+            inWindow(actual.Start).Should().BeTrue();
+            inWindow(actual.NextStart - 1).Should().BeTrue();
+            inWindow(actual.Start - 1).Should().BeFalse();
+            inWindow(actual.NextStart).Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task MemoriesAsync_UnknownTimezone_ThrowsClearBusinessException()
+        {
+            var service = CreateService();
+
+            var act = () => service.MemoriesAsync(1, "Not/A-Timezone");
+
+            var exception = await act.Should().ThrowAsync<BusinessException>();
+            exception.Which.Message.Should().Contain("Unknown local timezone");
+            _userWordRepoMock.Verify(r => r.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserWord, bool>>>(), "CreatedAt"), Times.Never);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" ")]
+        [InlineData("20240230")]
+        [InlineData("2024-02-01")]
+        public async Task MemoriesOnAsync_InvalidDate_ThrowsClearBusinessException(string yyyyMMdd)
+        {
+            var service = CreateService();
+
+            var act = () => service.MemoriesOnAsync(1, "UTC", yyyyMMdd);
+
+            var exception = await act.Should().ThrowAsync<BusinessException>();
+            exception.Which.Message.Should().Contain("Invalid date format");
+        }
     }
 }
