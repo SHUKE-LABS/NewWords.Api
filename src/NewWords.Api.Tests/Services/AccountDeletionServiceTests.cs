@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NewWords.Api.Entities;
+using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
 using NewWords.Api.Services.interfaces;
@@ -24,10 +25,12 @@ public class AccountDeletionServiceTests
     private readonly Mock<IUserWordRepository> _userWordRepository = new();
     private readonly Mock<IRepositoryBase<UserEntitlement>> _entitlementRepository = new();
     private readonly Mock<IRepositoryBase<EmailVerificationToken>> _emailVerificationTokenRepository = new();
+    private readonly Mock<IRepositoryBase<UserExternalLogin>> _userExternalLoginRepository = new();
     private readonly Mock<IStoryRepository> _storyRepository = new();
     private readonly Mock<IRepositoryBase<StoryWord>> _storyWordRepository = new();
     private readonly Mock<IRepositoryBase<UserFavoriteStory>> _favoriteRepository = new();
     private readonly Mock<IRepositoryBase<UserStoryRead>> _storyReadRepository = new();
+    private readonly Mock<IGoogleAuthService> _googleAuthService = new();
     private readonly Mock<IExternalLoginTokenRevocationHook> _revocationHook = new();
     private readonly Mock<ILogger<AccountDeletionService>> _logger = new();
 
@@ -42,6 +45,7 @@ public class AccountDeletionServiceTests
         SetupDelete(_queryHistoryRepository);
         SetupDelete(_entitlementRepository);
         SetupDelete(_emailVerificationTokenRepository);
+        SetupDelete(_userExternalLoginRepository);
         SetupDelete(_storyWordRepository);
         SetupDelete(_favoriteRepository);
         SetupDelete(_storyReadRepository);
@@ -65,7 +69,12 @@ public class AccountDeletionServiceTests
     [Fact]
     public async Task DeleteAccount_RemovesOwnedDataAndPreservesSharedRows()
     {
-        var user = new User { Id = DeletedUserId, Email = "alice@example.com" };
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "alice@example.com",
+            PasswordHash = "bcrypt-hash",
+        };
         var ownedStories = new List<Story>
         {
             new() { Id = 100, UserId = DeletedUserId },
@@ -119,6 +128,8 @@ public class AccountDeletionServiceTests
             It.IsAny<Expression<Func<UserEntitlement, bool>>>()), Times.Once);
         _emailVerificationTokenRepository.Verify(repository => repository.DeleteAsync(
             It.IsAny<Expression<Func<EmailVerificationToken, bool>>>()), Times.Once);
+        _userExternalLoginRepository.Verify(repository => repository.DeleteAsync(
+            It.IsAny<Expression<Func<UserExternalLogin, bool>>>()), Times.Once);
         _userRepository.Verify(repository => repository.DeleteAsync(user), Times.Once);
 
         favoriteFilters.Should().HaveCount(2);
@@ -142,7 +153,12 @@ public class AccountDeletionServiceTests
     [Fact]
     public async Task DeleteAccount_HookFailureLeavesLocalDeletionUntouched()
     {
-        var user = new User { Id = DeletedUserId, Email = "alice@example.com" };
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "alice@example.com",
+            PasswordHash = "bcrypt-hash",
+        };
         _userRepository
             .Setup(repository => repository.GetFirstOrDefaultAsync(
                 It.IsAny<Expression<Func<User, bool>>>(), null))
@@ -167,7 +183,12 @@ public class AccountDeletionServiceTests
     [Fact]
     public async Task DeleteAccount_WhenUserDeleteReturnsFalse_ThrowsAndDoesNotCommit()
     {
-        var user = new User { Id = DeletedUserId, Email = "alice@example.com" };
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "alice@example.com",
+            PasswordHash = "bcrypt-hash",
+        };
         _userRepository
             .Setup(repository => repository.GetFirstOrDefaultAsync(
                 It.IsAny<Expression<Func<User, bool>>>(), null))
@@ -188,6 +209,65 @@ public class AccountDeletionServiceTests
             .WithMessage("Account deletion did not remove the user account.");
         _tenant.Verify(tenant => tenant.CommitTranAsync(), Times.Never);
         _tenant.Verify(tenant => tenant.RollbackTranAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteAccount_GoogleOnlyUser_RequiresLinkedGoogleToken()
+    {
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "google@example.com",
+            PasswordHash = string.Empty,
+        };
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync(user);
+        _storyRepository
+            .Setup(repository => repository.GetListAsync(
+                It.IsAny<Expression<Func<Story, bool>>>(), null, true))
+            .ReturnsAsync([]);
+        _googleAuthService
+            .Setup(service => service.IsTokenLinkedToUserAsync(DeletedUserId, "google-token"))
+            .ReturnsAsync(true);
+
+        var deleted = await CreateService().DeleteAccountAsync(
+            DeletedUserId,
+            new DeleteAccountRequest { IdToken = "google-token" });
+
+        deleted.Should().BeTrue();
+        _googleAuthService.Verify(
+            service => service.IsTokenLinkedToUserAsync(DeletedUserId, "google-token"), Times.Once);
+        _revocationHook.Verify(hook => hook.RevokeAsync(user), Times.Once);
+        _userRepository.Verify(repository => repository.DeleteAsync(user), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteAccount_GoogleOnlyUser_WithUnlinkedTokenLeavesDataUntouched()
+    {
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "google@example.com",
+            PasswordHash = string.Empty,
+        };
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync(user);
+        _googleAuthService
+            .Setup(service => service.IsTokenLinkedToUserAsync(DeletedUserId, "wrong-token"))
+            .ReturnsAsync(false);
+
+        var deleted = await CreateService().DeleteAccountAsync(
+            DeletedUserId,
+            new DeleteAccountRequest { IdToken = "wrong-token" });
+
+        deleted.Should().BeFalse();
+        _revocationHook.Verify(hook => hook.RevokeAsync(It.IsAny<User>()), Times.Never);
+        _tenant.Verify(tenant => tenant.BeginTranAsync(), Times.Never);
+        _userRepository.Verify(repository => repository.DeleteAsync(It.IsAny<User>()), Times.Never);
     }
 
     [Fact]
@@ -215,10 +295,12 @@ public class AccountDeletionServiceTests
             _userWordRepository.Object,
             _entitlementRepository.Object,
             _emailVerificationTokenRepository.Object,
+            _userExternalLoginRepository.Object,
             _storyRepository.Object,
             _storyWordRepository.Object,
             _favoriteRepository.Object,
             _storyReadRepository.Object,
+            _googleAuthService.Object,
             _revocationHook.Object,
             _logger.Object);
     }

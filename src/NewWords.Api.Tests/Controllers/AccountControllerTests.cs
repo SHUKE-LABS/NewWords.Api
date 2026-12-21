@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NewWords.Api.Exceptions;
+using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Services.interfaces;
 using NewWords.Api.Controllers;
 using Xunit;
@@ -20,13 +21,17 @@ public class AccountControllerTests
     {
         var accountService = new Mock<IAccountService>();
         var deletionService = new Mock<IAccountDeletionService>();
-        deletionService.Setup(service => service.DeleteAccountAsync(42)).ReturnsAsync(true);
+        deletionService
+            .Setup(service => service.DeleteAccountAsync(42, It.Is<DeleteAccountRequest?>(request => request == null)))
+            .ReturnsAsync(true);
         var controller = CreateController(accountService, deletionService, "42");
 
         var result = await controller.DeleteAccount();
 
         result.Successful.Should().BeTrue();
-        deletionService.Verify(service => service.DeleteAccountAsync(42), Times.Once);
+        deletionService.Verify(
+            service => service.DeleteAccountAsync(42, It.Is<DeleteAccountRequest?>(request => request == null)),
+            Times.Once);
     }
 
     [Fact]
@@ -40,7 +45,9 @@ public class AccountControllerTests
 
         await act.Should().ThrowAsync<NewWords.Api.Exceptions.BusinessException>()
             .WithMessage("Invalid user ID.");
-        deletionService.Verify(service => service.DeleteAccountAsync(It.IsAny<int>()), Times.Never);
+        deletionService.Verify(
+            service => service.DeleteAccountAsync(It.IsAny<int>(), It.IsAny<DeleteAccountRequest?>()),
+            Times.Never);
     }
 
     [Fact]
@@ -52,6 +59,21 @@ public class AccountControllerTests
         route.Should().NotBeNull();
         route!.Template.Should().Be("/account/delete");
         typeof(AccountController).GetCustomAttribute<AuthorizeAttribute>().Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task DeleteAccount_ForwardsGoogleReauthenticationBody()
+    {
+        var accountService = new Mock<IAccountService>();
+        var deletionService = new Mock<IAccountDeletionService>();
+        var request = new DeleteAccountRequest { IdToken = "google-token" };
+        deletionService.Setup(service => service.DeleteAccountAsync(42, request)).ReturnsAsync(true);
+        var controller = CreateController(accountService, deletionService, "42");
+
+        var result = await controller.DeleteAccount(request);
+
+        result.Successful.Should().BeTrue();
+        deletionService.Verify(service => service.DeleteAccountAsync(42, request), Times.Once);
     }
 
     [Fact]

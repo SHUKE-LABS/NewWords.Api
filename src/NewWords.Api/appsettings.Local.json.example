@@ -12,6 +12,9 @@
     "Issuer": "https://yourdomain.com",
     "SymmetricSecurityKey": "YOUR_SUPER_SECRET_KEY_REPLACE_THIS_WITH_A_LONG_RANDOM_STRING_AND_STORE_SECURELY"
   },
+  "GoogleOAuth": {
+    "ClientId": "GOOGLE_OAUTH_CLIENT_ID"
+  },
   "Agents":[
     {
       "Provider":"openrouter",

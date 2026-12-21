@@ -60,6 +60,7 @@ jobs:
           SEQ_API_KEY: ${{ secrets.PRODUCTION_SEQ_API_KEY }}
           RESEND_API_KEY: ${{ secrets.PRODUCTION_RESEND_API_KEY }}
           EMAIL_FROM_ADDRESS: ${{ vars.PRODUCTION_EMAIL_FROM_ADDRESS }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.PRODUCTION_GOOGLE_OAUTH_CLIENT_ID }}
         run: |
           dotnet publish --configuration Release --output ./publish
           # Ship the migration scripts + runner so the deploy can apply pending
@@ -79,6 +80,11 @@ jobs:
             echo "::warning::PRODUCTION_EMAIL_FROM_ADDRESS is empty; keeping the sender placeholder."
           else
             sed -i "s|EMAIL_FROM_ADDRESS|$EMAIL_FROM_ADDRESS|g" ./publish/appsettings.json
+          fi
+          if [ -z "$GOOGLE_OAUTH_CLIENT_ID" ]; then
+            echo "::warning::PRODUCTION_GOOGLE_OAUTH_CLIENT_ID is empty; keeping the Google client-ID placeholder."
+          else
+            sed -i "s|GOOGLE_OAUTH_CLIENT_ID|$GOOGLE_OAUTH_CLIENT_ID|g" ./publish/appsettings.json
           fi
           if [ -z "$SEQ_API_KEY" ]; then
             echo "::warning::PRODUCTION_SEQ_API_KEY is empty; keeping the Seq API-key placeholder."

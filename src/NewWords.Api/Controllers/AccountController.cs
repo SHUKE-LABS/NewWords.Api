@@ -2,7 +2,9 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Logging;
+using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Models.DTOs.User;
 using NewWords.Api.Services.interfaces;
 using Api.Framework.Result;
@@ -96,9 +98,13 @@ namespace NewWords.Api.Controllers
 
         /// <summary>
         /// Permanently deletes the authenticated user's account and personal data.
+        /// Passwordless Google accounts must provide a linked ID token in the optional JSON body;
+        /// password accounts may continue sending an empty body.
         /// </summary>
+        /// <param name="request">Optional Google re-authentication token.</param>
         [HttpDelete("/account/delete")]
-        public async Task<ApiResult> DeleteAccount()
+        public async Task<ApiResult> DeleteAccount(
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] DeleteAccountRequest? request = null)
         {
             var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!int.TryParse(userIdString, out var userId))
@@ -106,7 +112,7 @@ namespace NewWords.Api.Controllers
                 throw new BusinessException("Invalid user ID.");
             }
 
-            var success = await accountDeletionService.DeleteAccountAsync(userId);
+            var success = await accountDeletionService.DeleteAccountAsync(userId, request);
             return success
                 ? Success("Account and personal data deleted successfully.")
                 : Fail("Account not found or deletion failed.");

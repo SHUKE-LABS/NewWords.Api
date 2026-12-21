@@ -98,6 +98,24 @@ values local or in deployment configuration; never commit them. Production deplo
 `PRODUCTION_RESEND_API_KEY` repository secret and the `PRODUCTION_EMAIL_FROM_ADDRESS` repository
 variable.
 
+Google sign-in uses the public OAuth client ID for the Android package `com.shukebeta.newwords`:
+
+```json
+{
+  "GoogleOAuth": {
+    "ClientId": "your-newwords-google-client-id.apps.googleusercontent.com"
+  }
+}
+```
+
+Create that client in Google Cloud project `happy-notes-424419`; do not use HappyNotes' client
+ID. The API validates ID tokens against this audience and needs outbound HTTPS access to Google's
+authentication/certificate endpoints. Production reads the client ID from the repository
+variable `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`; it is not a secret.
+
+Google-only account deletion sends `{"idToken":"<fresh Google ID token>"}` as the optional JSON
+body of `DELETE /account/delete`. Password-account clients may send an empty body as before.
+
 To start the isolated local MySQL fallback explicitly, run `docker compose up -d db` and use a
 separate local configuration. The shared example does not connect to that container.
 

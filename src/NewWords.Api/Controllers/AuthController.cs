@@ -1,4 +1,5 @@
 using Api.Framework.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using NewWords.Api.Models.DTOs.Auth;
 using NewWords.Api.Services;
@@ -39,6 +40,17 @@ public class AuthController(IAuthService authService, IOptions<JwtConfig> jwtCon
             throw new BusinessException("Email or Password cannot be empty");
         }
         var userSession = await authService.LoginAsync(loginRequest, _jwtConfig);
+        return new SuccessfulResult<UserSession>(userSession);
+    }
+
+    /// <summary>
+    /// Logs in a user with a Google ID token and returns a regular NewWords JWT session.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost]
+    public async Task<ApiResult<UserSession>> GoogleLogin(GoogleLoginRequest request)
+    {
+        var userSession = await authService.GoogleLoginAsync(request, _jwtConfig);
         return new SuccessfulResult<UserSession>(userSession);
     }
 }
