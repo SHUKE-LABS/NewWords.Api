@@ -42,7 +42,11 @@ public abstract class ExternalLoginAuthService(
         return user;
     }
 
-    protected Task LinkAsync(long userId, string provider, string subject)
+    protected Task LinkAsync(
+        long userId,
+        string provider,
+        string subject,
+        string? refreshToken = null)
     {
         return UserExternalLoginRepository.InsertAsync(new UserExternalLogin
         {
@@ -50,6 +54,7 @@ public abstract class ExternalLoginAuthService(
             Provider = provider,
             ProviderSubject = subject,
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            RefreshToken = refreshToken,
         });
     }
 

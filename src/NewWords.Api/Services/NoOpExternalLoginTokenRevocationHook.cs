@@ -7,8 +7,8 @@ public sealed class NoOpExternalLoginTokenRevocationHook : IExternalLoginTokenRe
 {
     public Task RevokeAsync(User user)
     {
-        // Google ID tokens are short-lived and need no provider revocation. A future provider can
-        // replace this hook when it stores a revocable credential in UserExternalLogin.
+        // Fallback implementation for hosts that do not register the Apple-aware hook. Google ID
+        // tokens are short-lived and need no provider revocation.
         return Task.CompletedTask;
     }
 }

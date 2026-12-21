@@ -77,6 +77,21 @@ public class AccountControllerTests
     }
 
     [Fact]
+    public async Task DeleteAccount_ForwardsAppleReauthenticationBody()
+    {
+        var accountService = new Mock<IAccountService>();
+        var deletionService = new Mock<IAccountDeletionService>();
+        var request = new DeleteAccountRequest { IdToken = "apple-token" };
+        deletionService.Setup(service => service.DeleteAccountAsync(42, request)).ReturnsAsync(true);
+        var controller = CreateController(accountService, deletionService, "42");
+
+        var result = await controller.DeleteAccount(request);
+
+        result.Successful.Should().BeTrue();
+        deletionService.Verify(service => service.DeleteAccountAsync(42, request), Times.Once);
+    }
+
+    [Fact]
     public async Task SendVerificationEmail_ForwardsAuthenticatedUserId()
     {
         var accountService = new Mock<IAccountService>();

@@ -61,4 +61,43 @@ public class AuthControllerTests
         method!.GetCustomAttribute<HttpPostAttribute>().Should().NotBeNull();
         method.GetCustomAttribute<AllowAnonymousAttribute>().Should().NotBeNull();
     }
+
+    [Fact]
+    public async Task AppleLogin_ForwardsRequestAndReturnsSession()
+    {
+        var authService = new Mock<IAuthService>();
+        var request = new AppleLoginRequest
+        {
+            IdToken = "apple-token",
+            AuthorizationCode = "authorization-code",
+        };
+        var session = new UserSession
+        {
+            Token = "jwt-token",
+            UserId = 42,
+            Email = "apple@example.com",
+            NativeLanguage = "en",
+            CurrentLearningLanguage = "en",
+        };
+        authService
+            .Setup(service => service.AppleLoginAsync(request, JwtConfig))
+            .ReturnsAsync(session);
+        var controller = new AuthController(authService.Object, Options.Create(JwtConfig));
+
+        var result = await controller.AppleLogin(request);
+
+        result.Successful.Should().BeTrue();
+        result.Data.Should().BeSameAs(session);
+        authService.Verify(service => service.AppleLoginAsync(request, JwtConfig), Times.Once);
+    }
+
+    [Fact]
+    public void AppleLogin_IsAnonymousPostAction()
+    {
+        var method = typeof(AuthController).GetMethod(nameof(AuthController.AppleLogin));
+
+        method.Should().NotBeNull();
+        method!.GetCustomAttribute<HttpPostAttribute>().Should().NotBeNull();
+        method.GetCustomAttribute<AllowAnonymousAttribute>().Should().NotBeNull();
+    }
 }

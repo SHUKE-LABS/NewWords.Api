@@ -15,6 +15,12 @@
   "GoogleOAuth": {
     "ClientId": "GOOGLE_OAUTH_CLIENT_ID"
   },
+  "AppleSignIn": {
+    "ClientId": "APPLE_SIGN_IN_CLIENT_ID",
+    "TeamId": "APPLE_SIGN_IN_TEAM_ID",
+    "KeyId": "APPLE_SIGN_IN_KEY_ID",
+    "PrivateKeyB64": ""
+  },
   "Agents":[
     {
       "Provider":"openrouter",

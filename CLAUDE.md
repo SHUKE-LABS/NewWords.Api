@@ -71,6 +71,7 @@ Production deploy is **manually gated**, not push-triggered. A merge to `master`
 - **SupportedLanguages**: Array of supported language codes and names
 - **AllowedCorsOrigins**: CORS configuration for frontend integration
 - **AppStore**: Apple App Store Server API credentials for receipt verification (see below)
+- **AppleSignIn**: Sign in with Apple identity-token and token-endpoint credentials (see below)
 - **Redis**: Redis-backed dynamic configuration source (see below)
 
 ### Redis-Backed Dynamic Configuration
@@ -116,6 +117,26 @@ Clients submit a StoreKit 2 transaction id to `POST /Entitlement/VerifyApple`; t
 - **Sandbox coverage**: the grant/reject logic and the Production→Sandbox fallback are unit-tested via a mocked verifier seam; a real end-to-end sandbox verification requires live Apple credentials and is a manual step (not run in CI).
 - **Follow-ups (out of scope here)**: Google Play verification (#24; entitlement store is already store-agnostic) and App Store Server Notifications V2 webhook (for server-side renewal/refund tracking).
 
+### Sign in with Apple (issue #65)
+
+`POST /Auth/AppleLogin` validates the Apple identity token against Apple's JWKS and the native
+bundle ID `com.shukebeta.newwords`. The optional authorization code is exchanged for a refresh
+token, which is stored on `UserExternalLogin` and revoked when the account is deleted. Private
+relay addresses never link an existing account by email, but create a new account on first use.
+
+- **`AppleSignIn` config**: `ClientId`, `TeamId`, `KeyId`, and `PrivateKeyB64`. `PrivateKeyB64` is
+  base64-encoded PEM for the Sign in with Apple `.p8` key and is never committed as a real value.
+- **Production channel**: the manually gated `deploy_to_production.yml` workflow substitutes
+  `PRODUCTION_APPLE_SIGN_IN_CLIENT_ID`, `_TEAM_ID`, and `_KEY_ID` repository variables plus the
+  `PRODUCTION_APPLE_SIGN_IN_PRIVATE_KEY_B64` repository secret into `appsettings.json`. Missing
+  values warn and keep placeholders; they do not fail startup.
+- **Redis override keys**: `newwords.api:AppleSignIn:ClientId`, `:TeamId`, `:KeyId`, and
+  `:PrivateKeyB64`. Redis is registered last and shadows the substituted appsettings values.
+- **Apple Developer setup**: enable Sign in with Apple on App ID `com.shukebeta.newwords` and
+  create the key. A Services ID is not needed for the native flow; it is a future web-flow step.
+- **Deletion**: Apple refresh-token revocation failures are logged and never block local account
+  deletion. The API requires a fresh Apple token linked to the current user for Apple-only accounts.
+
 ### Free-word cap policy for legacy accounts (issue #47)
 The 500-word free cap applies uniformly to every non-premium account, including accounts created
 before issue #37. Existing words remain in place, but genuinely new adds by a non-premium account
@@ -128,7 +149,11 @@ grandfathering question if a future bulk import reintroduces pre-cap accounts.
 ### Environment-Specific Settings
 - Development settings in `appsettings.Development.json`
 - Local development settings in `appsettings.Local.json` (git-ignored)
-- Production secrets should be replaced in `appsettings.json` (placeholders: `PRODUCTION_MYSQL_PASSWORD`, `PRODUCTION_SYMMETRIC_SECURITY_KEY`, `PRODUCTION_REDIS_CONNECTION`, `XAI_API_KEY`, `seq-api-key-placeholder` from `PRODUCTION_SEQ_API_KEY`, and the Apple `AppStore` keys: `APPLE_BUNDLE_ID`, `APPLE_KEY_ID`, `APPLE_ISSUER_ID`, `APPLE_APP_STORE_PRIVATE_KEY`)
+- Production secrets should be replaced in `appsettings.json` by the deploy workflow (placeholders:
+  `PRODUCTION_MYSQL_PASSWORD`, `PRODUCTION_SYMMETRIC_SECURITY_KEY`, `PRODUCTION_REDIS_CONNECTION`,
+  `XAI_API_KEY`, `seq-api-key-placeholder` from `PRODUCTION_SEQ_API_KEY`, and the Apple `AppStore`
+  keys). Sign in with Apple values use the `PRODUCTION_APPLE_SIGN_IN_*` variables/secret described
+  above; do not commit the `.p8` private key.
 
 ## LLM Integration
 

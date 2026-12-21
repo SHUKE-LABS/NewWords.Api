@@ -61,6 +61,10 @@ jobs:
           RESEND_API_KEY: ${{ secrets.PRODUCTION_RESEND_API_KEY }}
           EMAIL_FROM_ADDRESS: ${{ vars.PRODUCTION_EMAIL_FROM_ADDRESS }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ vars.PRODUCTION_GOOGLE_OAUTH_CLIENT_ID }}
+          APPLE_SIGN_IN_CLIENT_ID: ${{ vars.PRODUCTION_APPLE_SIGN_IN_CLIENT_ID }}
+          APPLE_SIGN_IN_TEAM_ID: ${{ vars.PRODUCTION_APPLE_SIGN_IN_TEAM_ID }}
+          APPLE_SIGN_IN_KEY_ID: ${{ vars.PRODUCTION_APPLE_SIGN_IN_KEY_ID }}
+          APPLE_SIGN_IN_PRIVATE_KEY_B64: ${{ secrets.PRODUCTION_APPLE_SIGN_IN_PRIVATE_KEY_B64 }}
         run: |
           dotnet publish --configuration Release --output ./publish
           # Ship the migration scripts + runner so the deploy can apply pending
@@ -85,6 +89,26 @@ jobs:
             echo "::warning::PRODUCTION_GOOGLE_OAUTH_CLIENT_ID is empty; keeping the Google client-ID placeholder."
           else
             sed -i "s|GOOGLE_OAUTH_CLIENT_ID|$GOOGLE_OAUTH_CLIENT_ID|g" ./publish/appsettings.json
+          fi
+          if [ -z "$APPLE_SIGN_IN_CLIENT_ID" ]; then
+            echo "::warning::PRODUCTION_APPLE_SIGN_IN_CLIENT_ID is empty; keeping the Apple client-ID placeholder."
+          else
+            sed -i "s|APPLE_SIGN_IN_CLIENT_ID|$APPLE_SIGN_IN_CLIENT_ID|g" ./publish/appsettings.json
+          fi
+          if [ -z "$APPLE_SIGN_IN_TEAM_ID" ]; then
+            echo "::warning::PRODUCTION_APPLE_SIGN_IN_TEAM_ID is empty; keeping the Apple team-ID placeholder."
+          else
+            sed -i "s|APPLE_SIGN_IN_TEAM_ID|$APPLE_SIGN_IN_TEAM_ID|g" ./publish/appsettings.json
+          fi
+          if [ -z "$APPLE_SIGN_IN_KEY_ID" ]; then
+            echo "::warning::PRODUCTION_APPLE_SIGN_IN_KEY_ID is empty; keeping the Apple key-ID placeholder."
+          else
+            sed -i "s|APPLE_SIGN_IN_KEY_ID|$APPLE_SIGN_IN_KEY_ID|g" ./publish/appsettings.json
+          fi
+          if [ -z "$APPLE_SIGN_IN_PRIVATE_KEY_B64" ]; then
+            echo "::warning::PRODUCTION_APPLE_SIGN_IN_PRIVATE_KEY_B64 is empty; keeping the Apple private-key placeholder."
+          else
+            sed -i "s|APPLE_SIGN_IN_PRIVATE_KEY_B64|$APPLE_SIGN_IN_PRIVATE_KEY_B64|g" ./publish/appsettings.json
           fi
           if [ -z "$SEQ_API_KEY" ]; then
             echo "::warning::PRODUCTION_SEQ_API_KEY is empty; keeping the Seq API-key placeholder."

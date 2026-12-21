@@ -18,6 +18,7 @@ namespace NewWords.Api.Tests.Services
     {
         private readonly Mock<IUserRepository> _userRepoMock = new();
         private readonly Mock<IGoogleAuthService> _googleAuthServiceMock = new();
+        private readonly Mock<IAppleAuthService> _appleAuthServiceMock = new();
 
         private static readonly JwtConfig JwtConfig = new()
         {
@@ -27,7 +28,10 @@ namespace NewWords.Api.Tests.Services
             TokenExpiresInDays = 1,
         };
 
-        private AuthService CreateService() => new(_userRepoMock.Object, _googleAuthServiceMock.Object);
+        private AuthService CreateService() => new(
+            _userRepoMock.Object,
+            _googleAuthServiceMock.Object,
+            _appleAuthServiceMock.Object);
 
         private static User LegacyUser(string email, string password, string salt)
         {
@@ -208,6 +212,35 @@ namespace NewWords.Api.Tests.Services
 
             var session = await CreateService().GoogleLoginAsync(
                 new GoogleLoginRequest { IdToken = "google-token" },
+                JwtConfig);
+
+            session.Token.Should().NotBeNullOrWhiteSpace();
+            session.UserId.Should().Be(user.Id);
+            session.Email.Should().Be(user.Email);
+            session.NativeLanguage.Should().Be("en");
+            session.CurrentLearningLanguage.Should().Be("en");
+        }
+
+        [Fact]
+        public async Task AppleLoginAsync_ResolvesAppleUserAndReturnsFullSession()
+        {
+            var user = new User
+            {
+                Id = 23,
+                Email = "apple@example.com",
+                NativeLanguage = "en",
+                CurrentLearningLanguage = "en",
+            };
+            _appleAuthServiceMock
+                .Setup(service => service.ResolveOrCreateUserAsync("apple-token", "authorization-code"))
+                .ReturnsAsync(user);
+
+            var session = await CreateService().AppleLoginAsync(
+                new AppleLoginRequest
+                {
+                    IdToken = "apple-token",
+                    AuthorizationCode = "authorization-code",
+                },
                 JwtConfig);
 
             session.Token.Should().NotBeNullOrWhiteSpace();
