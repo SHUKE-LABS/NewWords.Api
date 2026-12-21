@@ -24,4 +24,11 @@ public class GoogleLoginRequest
     [StringLength(20)]
     [JsonPropertyName("learningLanguage")]
     public string? LearningLanguage { get; set; }
+
+    public static string NormalizeLanguage(string? language)
+    {
+        return string.IsNullOrWhiteSpace(language)
+            ? DefaultLanguage
+            : language.Trim();
+    }
 }

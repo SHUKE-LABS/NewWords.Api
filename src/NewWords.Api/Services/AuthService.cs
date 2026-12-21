@@ -103,8 +103,8 @@ namespace NewWords.Api.Services
                 throw new BusinessException("Invalid or expired sign-in ID token");
             }
 
-            var nativeLanguage = NormalizeLanguage(request.NativeLanguage);
-            var learningLanguage = NormalizeLanguage(request.LearningLanguage);
+            var nativeLanguage = GoogleLoginRequest.NormalizeLanguage(request.NativeLanguage);
+            var learningLanguage = GoogleLoginRequest.NormalizeLanguage(request.LearningLanguage);
             var user = await googleAuthService.ResolveOrCreateUserAsync(
                 request.IdToken,
                 nativeLanguage,
@@ -126,13 +126,6 @@ namespace NewWords.Api.Services
             {
                 Token = token,
             }.From(user);
-        }
-
-        private static string NormalizeLanguage(string? language)
-        {
-            return string.IsNullOrWhiteSpace(language)
-                ? GoogleLoginRequest.DefaultLanguage
-                : language.Trim();
         }
 
         private async Task<(bool isValidLogin, User? user)> _IsValidLogin(string email, string password)

@@ -15,8 +15,8 @@ public sealed class GoogleAuthService(
 {
     public const string Provider = "google";
 
-    private const string ExistingUnverifiedEmailMessage =
-        "This email is already used by an account whose email is not verified. " +
+    private const string ExistingEmailMessage =
+        "This email is already used by another account. " +
         "If it is yours, sign in with your email and password, then verify your email in Settings " +
         "to use Google sign-in.";
 
@@ -62,7 +62,7 @@ public sealed class GoogleAuthService(
                 candidate => candidate.Email == email);
             if (existingUser != null)
             {
-                throw new BusinessException(ExistingUnverifiedEmailMessage);
+                throw new BusinessException(ExistingEmailMessage);
             }
 
             try
@@ -70,24 +70,17 @@ public sealed class GoogleAuthService(
                 user = await CreateUserAsync(
                     email,
                     payload.EmailVerified,
-                    NormalizeLanguage(nativeLanguage),
-                    NormalizeLanguage(learningLanguage));
+                    GoogleLoginRequest.NormalizeLanguage(nativeLanguage),
+                    GoogleLoginRequest.NormalizeLanguage(learningLanguage));
             }
             catch (Exception exception) when (
                 exception.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase))
             {
-                throw new BusinessException(ExistingUnverifiedEmailMessage);
+                throw new BusinessException(ExistingEmailMessage);
             }
         }
 
         await LinkAsync(user.Id, Provider, payload.Subject);
         return user;
-    }
-
-    private static string NormalizeLanguage(string? language)
-    {
-        return string.IsNullOrWhiteSpace(language)
-            ? GoogleLoginRequest.DefaultLanguage
-            : language.Trim();
     }
 }

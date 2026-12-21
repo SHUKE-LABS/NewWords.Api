@@ -189,6 +189,33 @@ public class GoogleAuthServiceTests
     }
 
     [Fact]
+    public async Task ResolveOrCreateUserAsync_DuplicateEmailInsert_ReturnsHandledErrorWithoutLink()
+    {
+        _verifier.Setup(verifier => verifier.VerifyAsync("valid-token"))
+            .ReturnsAsync(Payload("new-subject", "new@example.com", true));
+        _externalLoginRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserExternalLogin, bool>>>(), null))
+            .ReturnsAsync((UserExternalLogin?)null);
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync((User?)null);
+        _userRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()))
+            .ThrowsAsync(new Exception("Duplicate entry 'new@example.com' for key 'Email'"));
+
+        var act = () => CreateService().ResolveOrCreateUserAsync("valid-token");
+
+        await act.Should().ThrowAsync<NewWords.Api.Exceptions.BusinessException>()
+            .WithMessage("*verify your email in Settings*");
+        _userRepository.Verify(
+            repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()), Times.Once);
+        _externalLoginRepository.Verify(
+            repository => repository.InsertAsync(It.IsAny<UserExternalLogin>()), Times.Never);
+    }
+
+    [Fact]
     public async Task IsTokenLinkedToUserAsync_MatchesSubject()
     {
         _verifier.Setup(verifier => verifier.VerifyAsync("fresh-token"))
