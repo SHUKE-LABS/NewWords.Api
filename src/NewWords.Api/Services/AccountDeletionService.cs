@@ -1,6 +1,7 @@
 using Api.Framework;
 using Microsoft.Extensions.Logging;
 using NewWords.Api.Entities;
+using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services.interfaces;
 using SqlSugar;
@@ -15,20 +16,31 @@ public class AccountDeletionService(
     IUserWordRepository userWordRepository,
     IRepositoryBase<UserEntitlement> entitlementRepository,
     IRepositoryBase<EmailVerificationToken> emailVerificationTokenRepository,
+    IRepositoryBase<UserExternalLogin> userExternalLoginRepository,
     IStoryRepository storyRepository,
     IRepositoryBase<StoryWord> storyWordRepository,
     IRepositoryBase<UserFavoriteStory> favoriteRepository,
     IRepositoryBase<UserStoryRead> storyReadRepository,
+    IGoogleAuthService googleAuthService,
     IExternalLoginTokenRevocationHook revocationHook,
     ILogger<AccountDeletionService> logger) : IAccountDeletionService
 {
-    public async Task<bool> DeleteAccountAsync(int userId)
+    public async Task<bool> DeleteAccountAsync(int userId, DeleteAccountRequest? request = null)
     {
         var user = await userRepository.GetFirstOrDefaultAsync(
             account => account.Id == userId && account.DeletedAt == null);
         if (user == null)
         {
             return false;
+        }
+
+        if (string.IsNullOrEmpty(user.PasswordHash))
+        {
+            if (string.IsNullOrWhiteSpace(request?.IdToken) ||
+                !await googleAuthService.IsTokenLinkedToUserAsync(userId, request.IdToken))
+            {
+                return false;
+            }
         }
 
         // The hook runs before local deletion so a provider failure leaves every local row intact.
@@ -62,6 +74,7 @@ public class AccountDeletionService(
             await queryHistoryRepository.DeleteAsync(history => history.UserId == userId);
             await entitlementRepository.DeleteAsync(entitlement => entitlement.UserId == userId);
             await emailVerificationTokenRepository.DeleteAsync(token => token.UserId == userId);
+            await userExternalLoginRepository.DeleteAsync(login => login.UserId == userId);
 
             var userDeleted = await userRepository.DeleteAsync(user);
             if (!userDeleted)

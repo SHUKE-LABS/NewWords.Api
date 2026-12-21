@@ -24,5 +24,10 @@ namespace NewWords.Api.Services.interfaces
         /// <param name="jwtConfig"></param>
         /// <returns>jwtToken if login was successful</returns>
         Task<UserSession> LoginAsync(LoginRequest loginRequest, JwtConfig jwtConfig);
+
+        /// <summary>
+        /// Resolves a Google identity and returns a regular NewWords JWT session.
+        /// </summary>
+        Task<UserSession> GoogleLoginAsync(GoogleLoginRequest request, JwtConfig jwtConfig);
     }
 }

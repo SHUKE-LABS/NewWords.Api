@@ -115,6 +115,7 @@ void ConfigAuthentication(WebApplicationBuilder b)
     var services = b.Services;
     var configuration = b.Configuration;
     services.Configure<JwtConfig>(configuration.GetSection("Jwt"));
+    services.Configure<GoogleOAuthConfig>(configuration.GetSection("GoogleOAuth"));
     var jwtConfig = configuration.GetSection("Jwt").Get<JwtConfig>();
     services.AddAuthentication(options =>
     {

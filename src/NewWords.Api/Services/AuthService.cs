@@ -12,7 +12,9 @@ using NewWords.Api.Services.interfaces;
 
 namespace NewWords.Api.Services
 {
-    public class AuthService(Repositories.IUserRepository userRepository)
+    public class AuthService(
+        Repositories.IUserRepository userRepository,
+        IGoogleAuthService googleAuthService)
         : IAuthService
     {
         public async Task<UserSession> RegisterAsync(RegisterRequest request, JwtConfig jwtConfig)
@@ -93,6 +95,39 @@ namespace NewWords.Api.Services
                 Token = token,
             }.From(validateResult.user!);
         }
+
+        public async Task<UserSession> GoogleLoginAsync(GoogleLoginRequest request, JwtConfig jwtConfig)
+        {
+            if (string.IsNullOrWhiteSpace(request.IdToken))
+            {
+                throw new BusinessException("Invalid or expired sign-in ID token");
+            }
+
+            var nativeLanguage = GoogleLoginRequest.NormalizeLanguage(request.NativeLanguage);
+            var learningLanguage = GoogleLoginRequest.NormalizeLanguage(request.LearningLanguage);
+            var user = await googleAuthService.ResolveOrCreateUserAsync(
+                request.IdToken,
+                nativeLanguage,
+                learningLanguage);
+
+            if (user.DeletedAt != null)
+            {
+                throw new BusinessException("Sorry, your account has been deleted");
+            }
+
+            var claims = TokenHelper.ClaimsGenerator(user.Id, user.Id.ToString(), user.Email);
+            var token = TokenHelper.JwtTokenGenerator(
+                claims,
+                jwtConfig.Issuer,
+                jwtConfig.SymmetricSecurityKey,
+                jwtConfig.TokenExpiresInDays);
+
+            return new UserSession
+            {
+                Token = token,
+            }.From(user);
+        }
+
         private async Task<(bool isValidLogin, User? user)> _IsValidLogin(string email, string password)
         {
             var user = await userRepository.GetFirstOrDefaultAsync(x => x.Email == email);

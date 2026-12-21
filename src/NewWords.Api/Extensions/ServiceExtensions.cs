@@ -23,6 +23,8 @@ public static class ServiceExtensions
         services.AddSingleton<IUserRepository, UserRepository>();
         services.AddSingleton<IUserService, UserService>();
         services.AddSingleton<IAccountService, AccountService>();
+        services.AddSingleton<IGoogleIdTokenVerifier, GoogleIdTokenVerifier>();
+        services.AddSingleton<IGoogleAuthService, GoogleAuthService>();
         services.AddSingleton<IStoryRepository, StoryRepository>();
         services.AddSingleton<IAccountDeletionService, AccountDeletionService>();
         services.AddSingleton<IExternalLoginTokenRevocationHook, NoOpExternalLoginTokenRevocationHook>();

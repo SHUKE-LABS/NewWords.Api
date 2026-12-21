@@ -62,3 +62,26 @@ address are deployment settings, not repository contents.
 
 NewWords currently has no email-change endpoint; if one is added later, it must reset
 `emailVerified` and invalidate outstanding verification tokens.
+
+## Google sign-in
+
+`POST /Auth/GoogleLogin` accepts a Google ID token in `idToken` and returns the same JWT session
+shape as password login. New clients may also send `nativeLanguage` and `learningLanguage`; both
+default to `en` when omitted so a new account always has usable language values. The API validates
+the token audience against `GoogleOAuth:ClientId` and fetches Google's signing certificates at
+runtime, so production must allow outbound HTTPS access to Google's authentication endpoints.
+
+Google links an existing account only when both Google and NewWords report the email as verified.
+An existing unverified email is refused with instructions to verify it in Settings first.
+
+For a Google-only account, `DELETE /account/delete` accepts an optional JSON body
+`{"idToken":"<fresh Google ID token>"}`. Password-account clients may continue sending the
+existing empty body; the token must not be placed in a query string.
+
+### Production operator steps
+
+1. In Google Cloud project `happy-notes-424419`, create/configure the Android OAuth client for
+   package `com.shukebeta.newwords` and the production release certificate SHA-1.
+2. Set the resulting public client ID as the GitHub repository variable
+   `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`. No Google client secret is needed or committed.
+3. Keep outbound HTTPS access to Google authentication/certificate endpoints available to the API.

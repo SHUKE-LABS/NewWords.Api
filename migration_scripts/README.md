@@ -122,6 +122,12 @@ This migration adds `Users.EmailVerified` (default `0`) and creates the
 expire after 24 hours, and are indexed by user and creation time for the three-per-hour send
 limit. The migration is idempotent and is applied by the deploy runner before the service restart.
 
+### 13: External Login Identities
+This migration creates `UserExternalLogin`, which links a provider subject (currently Google) to a
+NewWords user. `(Provider, ProviderSubject)` is unique, `UserId` is indexed, and `RefreshToken` is
+nullable for the future Apple integration. It is idempotent and is applied by the deploy runner
+before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

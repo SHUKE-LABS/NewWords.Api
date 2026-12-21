@@ -9,6 +9,7 @@ using NewWords.Api.Entities;
 using NewWords.Api.Models.DTOs.Auth;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
+using NewWords.Api.Services.interfaces;
 using Xunit;
 
 namespace NewWords.Api.Tests.Services
@@ -16,6 +17,7 @@ namespace NewWords.Api.Tests.Services
     public class AuthServiceTests
     {
         private readonly Mock<IUserRepository> _userRepoMock = new();
+        private readonly Mock<IGoogleAuthService> _googleAuthServiceMock = new();
 
         private static readonly JwtConfig JwtConfig = new()
         {
@@ -25,7 +27,7 @@ namespace NewWords.Api.Tests.Services
             TokenExpiresInDays = 1,
         };
 
-        private AuthService CreateService() => new(_userRepoMock.Object);
+        private AuthService CreateService() => new(_userRepoMock.Object, _googleAuthServiceMock.Object);
 
         private static User LegacyUser(string email, string password, string salt)
         {
@@ -188,6 +190,31 @@ namespace NewWords.Api.Tests.Services
             session.Token.Should().NotBeNullOrWhiteSpace();
             _userRepoMock.Verify(repository => repository.InsertReturnIdentityAsync(
                 It.Is<User>(user => user.Email == "deleted@example.com")), Times.Once);
+        }
+
+        [Fact]
+        public async Task GoogleLoginAsync_UsesLanguageFallbackAndReturnsFullSession()
+        {
+            var user = new User
+            {
+                Id = 19,
+                Email = "google@example.com",
+                NativeLanguage = "en",
+                CurrentLearningLanguage = "en",
+            };
+            _googleAuthServiceMock
+                .Setup(service => service.ResolveOrCreateUserAsync("google-token", "en", "en"))
+                .ReturnsAsync(user);
+
+            var session = await CreateService().GoogleLoginAsync(
+                new GoogleLoginRequest { IdToken = "google-token" },
+                JwtConfig);
+
+            session.Token.Should().NotBeNullOrWhiteSpace();
+            session.UserId.Should().Be(user.Id);
+            session.Email.Should().Be(user.Email);
+            session.NativeLanguage.Should().Be("en");
+            session.CurrentLearningLanguage.Should().Be("en");
         }
     }
 }

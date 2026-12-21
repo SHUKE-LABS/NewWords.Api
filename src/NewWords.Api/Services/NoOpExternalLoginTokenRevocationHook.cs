@@ -7,7 +7,8 @@ public sealed class NoOpExternalLoginTokenRevocationHook : IExternalLoginTokenRe
 {
     public Task RevokeAsync(User user)
     {
-        // External-login storage and provider credentials are added by the Apple integration ticket.
+        // Google ID tokens are short-lived and need no provider revocation. A future provider can
+        // replace this hook when it stores a revocable credential in UserExternalLogin.
         return Task.CompletedTask;
     }
 }
