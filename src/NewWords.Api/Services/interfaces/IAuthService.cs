@@ -29,5 +29,10 @@ namespace NewWords.Api.Services.interfaces
         /// Resolves a Google identity and returns a regular NewWords JWT session.
         /// </summary>
         Task<UserSession> GoogleLoginAsync(GoogleLoginRequest request, JwtConfig jwtConfig);
+
+        /// <summary>
+        /// Resolves an Apple identity and returns a regular NewWords JWT session.
+        /// </summary>
+        Task<UserSession> AppleLoginAsync(AppleLoginRequest request, JwtConfig jwtConfig);
     }
 }

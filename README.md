@@ -85,3 +85,29 @@ existing empty body; the token must not be placed in a query string.
 2. Set the resulting public client ID as the GitHub repository variable
    `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`. No Google client secret is needed or committed.
 3. Keep outbound HTTPS access to Google authentication/certificate endpoints available to the API.
+
+## Sign in with Apple
+
+`POST /Auth/AppleLogin` accepts an Apple identity token in `idToken` and an optional
+`authorizationCode`. It returns the same JWT session shape as password and Google login. Apple
+subjects are matched first. A verified non-relay email may link an existing verified account;
+private-relay emails never link by email, but a first-time relay sign-in creates an account using
+that relay address. An already-used relay address and a token without an email are rejected.
+
+For an Apple-only account, `DELETE /account/delete` accepts the same optional JSON body as Google
+(`{"idToken":"<fresh Apple ID token>"}`). Stored Apple refresh tokens are revoked before local
+deletion; a provider outage is logged and does not block deletion.
+
+### Production operator steps
+
+1. In Apple Developer, enable Sign in with Apple for the native App ID
+   `com.shukebeta.newwords` and create a Sign in with Apple key. The native flow uses this bundle
+   ID as its client ID; a Services ID is not required unless a future web flow is added.
+2. Set GitHub repository variables `PRODUCTION_APPLE_SIGN_IN_CLIENT_ID` (the bundle ID),
+   `PRODUCTION_APPLE_SIGN_IN_TEAM_ID`, and `PRODUCTION_APPLE_SIGN_IN_KEY_ID`. Store the base64
+   encoded `.p8` PEM as the repository secret `PRODUCTION_APPLE_SIGN_IN_PRIVATE_KEY_B64`.
+3. Run the manually gated `Deploy NewWords.Api to production` workflow. Empty values emit a
+   warning and leave placeholders in place; they do not crash-loop the service. Redis is registered
+   last, so `newwords.api:AppleSignIn:*` overrides substituted `appsettings.json` values.
+4. Keep outbound HTTPS access to `appleid.apple.com` available for JWKS, token exchange, and
+   revocation.

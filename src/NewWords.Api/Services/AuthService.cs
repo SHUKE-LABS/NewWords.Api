@@ -14,7 +14,8 @@ namespace NewWords.Api.Services
 {
     public class AuthService(
         Repositories.IUserRepository userRepository,
-        IGoogleAuthService googleAuthService)
+        IGoogleAuthService googleAuthService,
+        IAppleAuthService appleAuthService)
         : IAuthService
     {
         public async Task<UserSession> RegisterAsync(RegisterRequest request, JwtConfig jwtConfig)
@@ -109,6 +110,35 @@ namespace NewWords.Api.Services
                 request.IdToken,
                 nativeLanguage,
                 learningLanguage);
+
+            if (user.DeletedAt != null)
+            {
+                throw new BusinessException("Sorry, your account has been deleted");
+            }
+
+            var claims = TokenHelper.ClaimsGenerator(user.Id, user.Id.ToString(), user.Email);
+            var token = TokenHelper.JwtTokenGenerator(
+                claims,
+                jwtConfig.Issuer,
+                jwtConfig.SymmetricSecurityKey,
+                jwtConfig.TokenExpiresInDays);
+
+            return new UserSession
+            {
+                Token = token,
+            }.From(user);
+        }
+
+        public async Task<UserSession> AppleLoginAsync(AppleLoginRequest request, JwtConfig jwtConfig)
+        {
+            if (string.IsNullOrWhiteSpace(request.IdToken))
+            {
+                throw new BusinessException("Invalid or expired sign-in ID token");
+            }
+
+            var user = await appleAuthService.ResolveOrCreateUserAsync(
+                request.IdToken,
+                request.AuthorizationCode);
 
             if (user.DeletedAt != null)
             {

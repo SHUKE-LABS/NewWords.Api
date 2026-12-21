@@ -98,10 +98,10 @@ namespace NewWords.Api.Controllers
 
         /// <summary>
         /// Permanently deletes the authenticated user's account and personal data.
-        /// Passwordless Google accounts must provide a linked ID token in the optional JSON body;
-        /// password accounts may continue sending an empty body.
+        /// Passwordless Google or Apple accounts must provide a linked ID token in the optional
+        /// JSON body; password accounts may continue sending an empty body.
         /// </summary>
-        /// <param name="request">Optional Google re-authentication token.</param>
+        /// <param name="request">Optional Google or Apple re-authentication token.</param>
         [HttpDelete("/account/delete")]
         public async Task<ApiResult> DeleteAccount(
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] DeleteAccountRequest? request = null)

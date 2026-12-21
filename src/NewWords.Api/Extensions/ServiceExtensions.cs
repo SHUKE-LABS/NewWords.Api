@@ -25,9 +25,14 @@ public static class ServiceExtensions
         services.AddSingleton<IAccountService, AccountService>();
         services.AddSingleton<IGoogleIdTokenVerifier, GoogleIdTokenVerifier>();
         services.AddSingleton<IGoogleAuthService, GoogleAuthService>();
+        services.AddMemoryCache();
+        services.AddHttpClient();
+        services.AddSingleton<IAppleIdTokenVerifier, AppleIdTokenVerifier>();
+        services.AddSingleton<IAppleSignInClient, AppleSignInClient>();
+        services.AddSingleton<IAppleAuthService, AppleAuthService>();
         services.AddSingleton<IStoryRepository, StoryRepository>();
         services.AddSingleton<IAccountDeletionService, AccountDeletionService>();
-        services.AddSingleton<IExternalLoginTokenRevocationHook, NoOpExternalLoginTokenRevocationHook>();
+        services.AddSingleton<IExternalLoginTokenRevocationHook, AppleExternalLoginTokenRevocationHook>();
         services.AddHttpClient<IEmailSender, ResendEmailSender>();
         services.AddScoped<IEmailVerificationService, EmailVerificationService>();
         services.AddScoped<ICurrentUser, CurrentUser>();

@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Api.Framework;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NewWords.Api.Entities;
 using NewWords.Api.Models.DTOs.Account;
@@ -31,6 +32,8 @@ public class AccountDeletionServiceTests
     private readonly Mock<IRepositoryBase<UserFavoriteStory>> _favoriteRepository = new();
     private readonly Mock<IRepositoryBase<UserStoryRead>> _storyReadRepository = new();
     private readonly Mock<IGoogleAuthService> _googleAuthService = new();
+    private readonly Mock<IAppleAuthService> _appleAuthService = new();
+    private readonly Mock<IAppleSignInClient> _appleSignInClient = new();
     private readonly Mock<IExternalLoginTokenRevocationHook> _revocationHook = new();
     private readonly Mock<ILogger<AccountDeletionService>> _logger = new();
 
@@ -271,6 +274,86 @@ public class AccountDeletionServiceTests
     }
 
     [Fact]
+    public async Task DeleteAccount_AppleOnlyUser_RequiresLinkedAppleToken()
+    {
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "apple@example.com",
+            PasswordHash = string.Empty,
+        };
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync(user);
+        _storyRepository
+            .Setup(repository => repository.GetListAsync(
+                It.IsAny<Expression<Func<Story, bool>>>(), null, true))
+            .ReturnsAsync([]);
+        _appleAuthService
+            .Setup(service => service.IsTokenLinkedToUserAsync(DeletedUserId, It.IsAny<string>()))
+            .ReturnsAsync(true);
+
+        var deleted = await CreateService().DeleteAccountAsync(
+            DeletedUserId,
+            new DeleteAccountRequest { IdToken = AppleIssuedToken });
+
+        deleted.Should().BeTrue();
+        _appleAuthService.Verify(
+            service => service.IsTokenLinkedToUserAsync(DeletedUserId, AppleIssuedToken), Times.Once);
+        _googleAuthService.Verify(
+            service => service.IsTokenLinkedToUserAsync(It.IsAny<long>(), It.IsAny<string>()), Times.Never);
+        _userRepository.Verify(repository => repository.DeleteAsync(user), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteAccount_AppleRevocationFailure_StillDeletesLocalAccount()
+    {
+        var user = new User
+        {
+            Id = DeletedUserId,
+            Email = "apple@example.com",
+            PasswordHash = string.Empty,
+        };
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync(user);
+        _storyRepository
+            .Setup(repository => repository.GetListAsync(
+                It.IsAny<Expression<Func<Story, bool>>>(), null, true))
+            .ReturnsAsync([]);
+        _appleAuthService
+            .Setup(service => service.IsTokenLinkedToUserAsync(DeletedUserId, It.IsAny<string>()))
+            .ReturnsAsync(true);
+        _userExternalLoginRepository
+            .Setup(repository => repository.GetListAsync(
+                It.IsAny<Expression<Func<UserExternalLogin, bool>>>(), null))
+            .ReturnsAsync([
+                new UserExternalLogin
+                {
+                    UserId = DeletedUserId,
+                    Provider = AppleAuthService.Provider,
+                    RefreshToken = "apple-refresh-token",
+                },
+            ]);
+        _appleSignInClient
+            .Setup(client => client.RevokeRefreshTokenAsync("apple-refresh-token"))
+            .ThrowsAsync(new HttpRequestException("Apple unavailable"));
+        var revocationHook = new AppleExternalLoginTokenRevocationHook(
+            _userExternalLoginRepository.Object,
+            _appleSignInClient.Object,
+            NullLogger<AppleExternalLoginTokenRevocationHook>.Instance);
+
+        var deleted = await CreateService(revocationHook).DeleteAccountAsync(
+            DeletedUserId,
+            new DeleteAccountRequest { IdToken = AppleIssuedToken });
+
+        deleted.Should().BeTrue();
+        _userRepository.Verify(repository => repository.DeleteAsync(user), Times.Once);
+    }
+
+    [Fact]
     public async Task DeleteAccount_ReturnsFalseForMissingOrAlreadyDeletedUser()
     {
         _userRepository
@@ -285,7 +368,8 @@ public class AccountDeletionServiceTests
         _tenant.Verify(tenant => tenant.BeginTranAsync(), Times.Never);
     }
 
-    private AccountDeletionService CreateService()
+    private AccountDeletionService CreateService(
+        IExternalLoginTokenRevocationHook? revocationHook = null)
     {
         return new AccountDeletionService(
             _db.Object,
@@ -301,9 +385,13 @@ public class AccountDeletionServiceTests
             _favoriteRepository.Object,
             _storyReadRepository.Object,
             _googleAuthService.Object,
-            _revocationHook.Object,
+            _appleAuthService.Object,
+            revocationHook ?? _revocationHook.Object,
             _logger.Object);
     }
+
+    private const string AppleIssuedToken =
+        "eyJhbGciOiJub25lIn0.eyJpc3MiOiJodHRwczovL2FwcGxlaWQuYXBwbGUuY29tIn0.";
 
     private static void SetupDelete<TEntity>(Mock<IRepositoryBase<TEntity>> repository)
         where TEntity : class, new()

@@ -22,6 +22,7 @@ public class AccountDeletionService(
     IRepositoryBase<UserFavoriteStory> favoriteRepository,
     IRepositoryBase<UserStoryRead> storyReadRepository,
     IGoogleAuthService googleAuthService,
+    IAppleAuthService appleAuthService,
     IExternalLoginTokenRevocationHook revocationHook,
     ILogger<AccountDeletionService> logger) : IAccountDeletionService
 {
@@ -37,13 +38,14 @@ public class AccountDeletionService(
         if (string.IsNullOrEmpty(user.PasswordHash))
         {
             if (string.IsNullOrWhiteSpace(request?.IdToken) ||
-                !await googleAuthService.IsTokenLinkedToUserAsync(userId, request.IdToken))
+                !await IsExternalLoginTokenLinkedToUserAsync(userId, request.IdToken))
             {
                 return false;
             }
         }
 
-        // The hook runs before local deletion so a provider failure leaves every local row intact.
+        // The hook runs before local deletion. Provider-specific hooks log non-fatal revocation
+        // failures and return, so local deletion is not blocked by Apple's availability.
         await revocationHook.RevokeAsync(user);
 
         await TransactionHelper.ExecuteInTransactionAsync(db, async () =>
@@ -84,5 +86,12 @@ public class AccountDeletionService(
         }, logger);
 
         return true;
+    }
+
+    private Task<bool> IsExternalLoginTokenLinkedToUserAsync(int userId, string idToken)
+    {
+        return AppleIdTokenVerifier.IsAppleIssued(idToken)
+            ? appleAuthService.IsTokenLinkedToUserAsync(userId, idToken)
+            : googleAuthService.IsTokenLinkedToUserAsync(userId, idToken);
     }
 }

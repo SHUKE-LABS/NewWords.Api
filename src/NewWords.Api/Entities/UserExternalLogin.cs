@@ -24,8 +24,7 @@ public class UserExternalLogin
     public long CreatedAt { get; set; }
 
     /// <summary>
-    /// Reserved for a future provider that requires revocation on account deletion.
-    /// Google login does not populate this field.
+    /// Apple refresh token, revoked on account deletion. Google login does not populate this field.
     /// </summary>
     [SugarColumn(IsNullable = true, Length = 512)]
     public string? RefreshToken { get; set; }

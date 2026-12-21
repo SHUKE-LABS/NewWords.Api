@@ -53,4 +53,15 @@ public class AuthController(IAuthService authService, IOptions<JwtConfig> jwtCon
         var userSession = await authService.GoogleLoginAsync(request, _jwtConfig);
         return new SuccessfulResult<UserSession>(userSession);
     }
+
+    /// <summary>
+    /// Logs in a user with an Apple identity token and returns a regular NewWords JWT session.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost]
+    public async Task<ApiResult<UserSession>> AppleLogin(AppleLoginRequest request)
+    {
+        var userSession = await authService.AppleLoginAsync(request, _jwtConfig);
+        return new SuccessfulResult<UserSession>(userSession);
+    }
 }

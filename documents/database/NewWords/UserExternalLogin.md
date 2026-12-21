@@ -4,10 +4,10 @@
 -----------------|--------------|------|---------|---------
  Id              | bigint       | NO   |         | Auto-increment primary key
  UserId          | int          | NO   |         | Linked Users.Id
- Provider        | varchar(20)  | NO   |         | Provider name, currently google
+ Provider        | varchar(20)  | NO   |         | Provider name, currently google or apple
  ProviderSubject | varchar(255) | NO   |         | Provider identity subject
  CreatedAt       | bigint       | NO   |         | Unix timestamp
- RefreshToken    | varchar(512) | YES  | NULL    | Reserved for provider revocation by #65
+ RefreshToken    | varchar(512) | YES  | NULL    | Apple refresh token, revoked on account deletion
 
 ## Indexes
 
