@@ -8,6 +8,7 @@
  WordLanguage        | varchar(20)  | NO   |         |
  ExplanationLanguage | varchar(20)  | NO   |         |
  MarkdownExplanation | text         | YES  |         |
+ AnnotatedMarkdownExplanation | text   | YES  |         |
  Pronunciation       | varchar(512) | YES  |         |
  Definitions         | text         | YES  |         |
  Examples            | text         | YES  |         |

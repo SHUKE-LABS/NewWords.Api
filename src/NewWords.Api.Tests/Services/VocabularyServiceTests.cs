@@ -174,6 +174,7 @@ namespace NewWords.Api.Tests.Services
             result.Id.Should().Be(100);
             result.CreatedAt.Should().BeGreaterThan(0);
             result.UpdatedAt.Should().Be(result.CreatedAt); // new user word: created == updated
+            result.SpeechRanges.Should().BeNull();
             _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Once);
             _languageServiceMock.Verify(l => l.GetMarkdownExplanationWithFallbackAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
@@ -212,11 +213,164 @@ namespace NewWords.Api.Tests.Services
             result.WordText.Should().Be("apple");
             result.MarkdownExplanation.Should().Be("**apple**\nA fruit.");
             result.ProviderModelName.Should().Be("prov:model");
+            result.SpeechRanges.Should().BeEmpty();
+            result.AnnotatedMarkdownExplanation.Should().Be("**apple**\nA fruit.");
             result.CreatedAt.Should().BeGreaterThan(0);
             result.UpdatedAt.Should().Be(result.CreatedAt);
             _wordCollectionRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()), Times.Once);
             _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Once);
             _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task AddUserWordAsync_AnnotatedMarkdown_PersistsCleanTextAndSpeechRanges()
+        {
+            SetupLanguageNames();
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((WordCollection?)null);
+            _wordCollectionRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()))
+                .ReturnsAsync(5L);
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((WordExplanation?)null);
+            _wordExplanationRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()))
+                .ReturnsAsync(100L);
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationWithFallbackAsync("pain", "Chinese", "English"))
+                .ReturnsAsync(new ExplanationResult
+                {
+                    IsSuccess = true,
+                    Markdown = "**pain**\nFrench pain means bread. English pain means suffering.",
+                    AnnotatedMarkdown = "**[[target:pain]]**\nFrench [[target:pain]] means bread. English pain means suffering.",
+                    ModelName = "prov:model"
+                });
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((UserWord?)null);
+            _userWordRepoMock.Setup(r => r.InsertAsync(It.IsAny<UserWord>())).ReturnsAsync(true);
+
+            var service = CreateService();
+
+            var result = await service.AddUserWordAsync(1, "pain", "en", "zh");
+
+            result.MarkdownExplanation.Should().Be("**pain**\nFrench pain means bread. English pain means suffering.");
+            result.AnnotatedMarkdownExplanation.Should().Be(
+                "**[[target:pain]]**\nFrench [[target:pain]] means bread. English pain means suffering.");
+            result.SpeechRanges.Should().NotBeNull();
+            result.SpeechRanges!.Select(range => (range.Start, range.End))
+                .Should()
+                .Equal((2, 6), (16, 20));
+        }
+
+        [Fact]
+        public async Task LookupWordAsync_CachedAnnotatedExplanation_RehydratesCleanTextAndRanges()
+        {
+            SetupLanguageNames();
+            var cached = new WordExplanation
+            {
+                Id = 100,
+                WordCollectionId = 5,
+                WordText = "pain",
+                LearningLanguage = "en",
+                ExplanationLanguage = "zh",
+                MarkdownExplanation = "stale value",
+                AnnotatedMarkdownExplanation = "French [[target:pain]] means bread."
+            };
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(new WordCollection { Id = 5, WordText = "pain" });
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(cached);
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((UserWord?)null);
+
+            var service = CreateService();
+
+            var result = await service.LookupWordAsync(1, "pain", "en", "zh");
+
+            result.Explanation.MarkdownExplanation.Should().Be("French pain means bread.");
+            result.Explanation.SpeechRanges.Should().ContainSingle();
+            var cachedRange = result.Explanation.SpeechRanges!.Single();
+            cachedRange.Start.Should().Be(7);
+            cachedRange.End.Should().Be(11);
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationWithFallbackAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task GetUserWordsAsync_ProjectRead_RehydratesPrivateSource()
+        {
+            using var db = new SqlSugarScope(new ConnectionConfig
+            {
+                ConnectionString = "Data Source=:memory:",
+                DbType = DbType.Sqlite,
+                IsAutoCloseConnection = false,
+                InitKeyType = InitKeyType.Attribute
+            });
+            db.Ado.ExecuteCommand("""
+                CREATE TABLE WordExplanations (
+                    Id INTEGER PRIMARY KEY,
+                    WordCollectionId INTEGER NOT NULL,
+                    WordText TEXT NOT NULL,
+                    LearningLanguage TEXT NOT NULL,
+                    ExplanationLanguage TEXT NOT NULL,
+                    MarkdownExplanation TEXT NOT NULL,
+                    AnnotatedMarkdownExplanation TEXT NULL,
+                    Pronunciation TEXT NULL,
+                    Definitions TEXT NULL,
+                    Examples TEXT NULL,
+                    CreatedAt INTEGER NOT NULL,
+                    ProviderModelName TEXT NULL
+                )
+                """);
+            db.Ado.ExecuteCommand("""
+                CREATE TABLE UserWords (
+                    Id INTEGER PRIMARY KEY,
+                    UserId INTEGER NOT NULL,
+                    WordCollectionId INTEGER NOT NULL,
+                    WordExplanationId INTEGER NOT NULL,
+                    Status INTEGER NOT NULL,
+                    CreatedAt INTEGER NOT NULL,
+                    UpdatedAt INTEGER NOT NULL
+                )
+                """);
+            db.Ado.ExecuteCommand("""
+                INSERT INTO WordExplanations
+                    (Id, WordCollectionId, WordText, LearningLanguage, ExplanationLanguage,
+                     MarkdownExplanation, AnnotatedMarkdownExplanation, CreatedAt)
+                VALUES
+                    (100, 5, 'pain', 'en', 'zh', 'stale value',
+                     'French [[target:pain]] means bread.', 1)
+                """);
+            db.Ado.ExecuteCommand("""
+                INSERT INTO UserWords
+                    (Id, UserId, WordCollectionId, WordExplanationId, Status, CreatedAt, UpdatedAt)
+                VALUES (1, 1, 5, 100, 0, 1, 1)
+                """);
+
+            var service = new VocabularyService(
+                db,
+                _languageServiceMock.Object,
+                _configServiceMock.Object,
+                _loggerMock.Object,
+                _wordCollectionRepoMock.Object,
+                _wordExplanationRepoMock.Object,
+                _queryHistoryRepoMock.Object,
+                _userWordRepoMock.Object,
+                _entitlementServiceMock.Object,
+                _lookupRateLimiterMock.Object);
+
+            var result = await service.GetUserWordsAsync(1, 10, 1);
+
+            result.DataList.Should().ContainSingle();
+            var word = result.DataList.Single();
+            word.MarkdownExplanation.Should().Be("French pain means bread.");
+            word.SpeechRanges.Should().ContainSingle();
+            var projectedRange = word.SpeechRanges!.Single();
+            projectedRange.Start.Should().Be(7);
+            projectedRange.End.Should().Be(11);
         }
 
         [Fact]
@@ -567,7 +721,7 @@ namespace NewWords.Api.Tests.Services
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
         }
 
-        // ---- RefreshUserWordExplanationAsync (unchanged) ----
+        // ---- RefreshUserWordExplanationAsync ----
 
         [Fact]
         public async Task RefreshUserWordExplanationAsync_Succeeds_WhenCallerOwnsWord()
@@ -593,9 +747,15 @@ namespace NewWords.Api.Tests.Services
                 .Returns(new List<Agent> { new() { Provider = "prov", ModelName = "model-b" } });
             _configServiceMock.Setup(c => c.GetLanguageName("en")).Returns("English");
             _configServiceMock.Setup(c => c.GetLanguageName("zh")).Returns("Chinese");
-            _languageServiceMock.Setup(l => l.GetMarkdownExplanationAsync(
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationResultAsync(
                     It.IsAny<Agent>(), "apple", "English", "Chinese"))
-                .ReturnsAsync("new markdown");
+                .ReturnsAsync(new ExplanationResult
+                {
+                    IsSuccess = true,
+                    Markdown = "**pain**\nnew markdown",
+                    AnnotatedMarkdown = "**[[target:pain]]**\nnew markdown",
+                    ModelName = "prov:model-b"
+                });
             _wordExplanationRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()))
                 .ReturnsAsync(200L);
 
@@ -605,9 +765,14 @@ namespace NewWords.Api.Tests.Services
             var result = await service.RefreshUserWordExplanationAsync(userId, 100);
 
             // Assert
-            result.MarkdownExplanation.Should().Be("new markdown");
+            result.MarkdownExplanation.Should().Be("**pain**\nnew markdown");
             result.ProviderModelName.Should().Be("prov:model-b");
             result.Id.Should().Be(200L);
+            result.SpeechRanges.Should().ContainSingle();
+            var refreshRange = result.SpeechRanges!.Single();
+            refreshRange.Start.Should().Be(2);
+            refreshRange.End.Should().Be(6);
+            result.AnnotatedMarkdownExplanation.Should().Be("**[[target:pain]]**\nnew markdown");
             _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Once);
         }
 
@@ -636,7 +801,7 @@ namespace NewWords.Api.Tests.Services
 
             // Assert
             await act.Should().ThrowAsync<BusinessException>().WithMessage("User word not found");
-            _languageServiceMock.Verify(l => l.GetMarkdownExplanationAsync(
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationResultAsync(
                 It.IsAny<Agent>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
             _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Never);
         }
@@ -673,7 +838,7 @@ namespace NewWords.Api.Tests.Services
             // Assert
             await act.Should().ThrowAsync<InvalidOperationException>()
                 .WithMessage("All available models have been used for this word");
-            _languageServiceMock.Verify(l => l.GetMarkdownExplanationAsync(
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationResultAsync(
                 It.IsAny<Agent>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
             _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Never);
         }
@@ -689,6 +854,7 @@ namespace NewWords.Api.Tests.Services
         [InlineData("**run**\n**walk**", "run")]
         [InlineData("**multi word phrase** - explanation", "multi word phrase")]
         [InlineData("** spaced  phrase  **", "spaced  phrase")]
+        [InlineData("**[[target:pain]]**\nFrench pain means bread.", "pain")]
         public void ExtractCanonicalWordFromMarkdown_HandlesVariousCases(string markdown, string expected)
         {
             var service = CreateService();

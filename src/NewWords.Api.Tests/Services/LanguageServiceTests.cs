@@ -64,12 +64,15 @@ public class LanguageServiceTests
 
         prompt.Should().Contain("Write the whole response in Chinese (Simplified) except for English words, phrases, IPA, and example sentences.");
         prompt.Should().Contain("The first non-empty line must be only the canonical word or phrase in bold");
+        prompt.Should().Contain("[[target:apple]]");
+        prompt.Should().Contain("Wrap every speakable learning-language word, phrase, or complete sentence");
+        prompt.Should().Contain("Do not mark IPA, glosses, translations, or native-language text");
         prompt.Should().Contain("Only silently correct the input when it is clearly a typo");
         prompt.Should().Contain("If the input is a phrase, idiom, or comparison like \"A vs B\"");
         prompt.Should().Contain("Provide 2 to 4 natural English examples");
         prompt.Should().Contain("Include a related words or phrases section with 3 to 5 relevant English items.");
         prompt.Should().Contain("Do not omit the example sentences section or the related words section unless the input makes that impossible.");
-        prompt.Should().Contain("Input: ptofess -> first line: **profess**");
-        prompt.Length.Should().BeLessThan(2200);
+        prompt.Should().Contain("Input: ptofess -> first line: **[[target:profess]]**");
+        prompt.Length.Should().BeLessThan(2700);
     }
 }

@@ -43,4 +43,14 @@ public interface ILanguageService
         string wordText,
         string learningLanguageInEnglish,
         string explanationLanguageInEnglish);
+
+    /// <summary>
+    /// Generates an explanation with a specific agent and retains the server-only annotated
+    /// source alongside the clean Markdown result.
+    /// </summary>
+    Task<ExplanationResult> GetMarkdownExplanationResultAsync(
+        Agent agent,
+        string wordText,
+        string learningLanguageInEnglish,
+        string explanationLanguageInEnglish);
 }
