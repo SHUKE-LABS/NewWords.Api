@@ -128,6 +128,13 @@ NewWords user. `(Provider, ProviderSubject)` is unique, `UserId` is indexed, and
 nullable for the future Apple integration. It is idempotent and is applied by the deploy runner
 before the service restart.
 
+### 14: Private Annotated Explanation Source
+This migration adds the nullable `WordExplanations.AnnotatedMarkdownExplanation` TEXT column. New
+LLM explanations keep their `[[target:...]]` source there so the API can derive clean Markdown and
+UTF-16 speech ranges without exposing model annotations. Existing rows remain valid with a null
+source and legacy null `speechRanges`. The migration is idempotent and is applied before the
+service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

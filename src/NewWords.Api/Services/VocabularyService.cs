@@ -45,6 +45,11 @@ namespace NewWords.Api.Services
                 }, true)
                 .ToPageListAsync(pageNumber, pageSize, totalCount);
 
+            foreach (var word in pagedWords)
+            {
+                MaterializeSpeechRanges(word);
+            }
+
             return new PageData<WordExplanation>
             {
                 DataList = pagedWords,
@@ -101,6 +106,7 @@ namespace NewWords.Api.Services
 
                 explanation.CreatedAt = userWord.CreatedAt;
                 explanation.UpdatedAt = userWord.UpdatedAt;
+                MaterializeSpeechRanges(explanation);
 
                 overallStopwatch.Stop();
                 logger.LogInformation(
@@ -217,6 +223,7 @@ namespace NewWords.Api.Services
             if (explanation != null)
             {
                 metrics.UsedLocalExplanation = true;
+                MaterializeSpeechRanges(explanation);
             }
 
             return explanation;
@@ -317,7 +324,11 @@ namespace NewWords.Api.Services
     internal string ExtractCanonicalWordFromMarkdown(string markdown)
         {
             if (string.IsNullOrWhiteSpace(markdown)) return string.Empty;
-            var firstLine = markdown.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => !string.IsNullOrEmpty(l));
+            var annotationResult = SpeechAnnotationParser.Normalize(markdown);
+            var cleanMarkdown = annotationResult.CleanMarkdown;
+            if (string.IsNullOrWhiteSpace(cleanMarkdown)) return string.Empty;
+
+            var firstLine = cleanMarkdown.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => !string.IsNullOrEmpty(l));
             if (!string.IsNullOrEmpty(firstLine))
             {
                 // Prefer the first bold block **...** on the first non-empty line
@@ -339,7 +350,7 @@ namespace NewWords.Api.Services
             }
 
             // As a last resort, return trimmed whole markdown
-            return markdown.Trim();
+            return cleanMarkdown.Trim();
         }
 
         public async Task DelUserWordAsync(int userId, long wordExplanationId)
@@ -417,6 +428,7 @@ namespace NewWords.Api.Services
 
             // 6. Try to generate explanation with unused agents one by one
             string newMarkdown = string.Empty;
+            SpeechAnnotationResult? annotationResult = null;
             Agent? successfullyUsedAgent = null;
 
             foreach (var agent in unusedAgents)
@@ -425,11 +437,19 @@ namespace NewWords.Api.Services
                 {
                     logger.LogInformation($"Attempting refresh with agent: {agent.Provider}:{agent.ModelName}");
 
-                    newMarkdown = await languageService.GetMarkdownExplanationAsync(
+                    var generatedResult = await languageService.GetMarkdownExplanationResultAsync(
                         agent,
                         currentExplanation.WordText,
                         learningLangName,
                         explanationLangName);
+
+                    annotationResult = NormalizeExplanationResult(generatedResult);
+                    if (!annotationResult.IsRecoverable)
+                    {
+                        throw new InvalidOperationException("Generated explanation did not contain recoverable Markdown.");
+                    }
+
+                    newMarkdown = annotationResult.CleanMarkdown;
 
                     if (!string.IsNullOrWhiteSpace(newMarkdown))
                     {
@@ -459,6 +479,8 @@ namespace NewWords.Api.Services
                 LearningLanguage = currentExplanation.LearningLanguage,
                 ExplanationLanguage = currentExplanation.ExplanationLanguage,
                 MarkdownExplanation = newMarkdown,
+                AnnotatedMarkdownExplanation = annotationResult!.PersistedSource,
+                SpeechRanges = annotationResult.SpeechRanges.ToList(),
                 ProviderModelName = $"{successfullyUsedAgent.Provider}:{successfullyUsedAgent.ModelName}",
                 CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             };
@@ -468,6 +490,7 @@ namespace NewWords.Api.Services
 
             logger.LogInformation($"Successfully created new explanation - ID: {newExplanationId}, Word: '{newExplanation.WordText}', Provider: {newExplanation.ProviderModelName}");
 
+            MaterializeSpeechRanges(newExplanation);
             return newExplanation;
         }
 
@@ -494,6 +517,7 @@ namespace NewWords.Api.Services
 
                 if (wordExplanation != null)
                 {
+                    MaterializeSpeechRanges(wordExplanation);
                     memories.Add(wordExplanation);
                 }
             }
@@ -527,6 +551,11 @@ namespace NewWords.Api.Services
                     CreatedAt = uw.CreatedAt,
                 }, true)
                 .ToListAsync();
+
+            foreach (var word in words)
+            {
+                MaterializeSpeechRanges(word);
+            }
 
             return words;
         }
@@ -603,10 +632,20 @@ namespace NewWords.Api.Services
                 we.LearningLanguage == learningLanguageCode &&
                 we.ExplanationLanguage == explanationLanguageCode);
 
-            if (explanation is not null) return explanation;
+            if (explanation is not null)
+            {
+                MaterializeSpeechRanges(explanation);
+                return explanation;
+            }
 
             logger.LogInformation("Reusing AI result for word '{WordText}' from provider {Provider}",
                 wordText, aiResult.ModelName);
+
+            var annotationResult = NormalizeExplanationResult(aiResult);
+            if (!annotationResult.IsRecoverable)
+            {
+                throw new BusinessException("Could not generate a usable explanation for this word right now. Please try again.");
+            }
 
             var newExplanation = new WordExplanation
             {
@@ -614,13 +653,50 @@ namespace NewWords.Api.Services
                 WordText = wordText,
                 LearningLanguage = learningLanguageCode,
                 ExplanationLanguage = explanationLanguageCode,
-                MarkdownExplanation = aiResult.Markdown!,
+                MarkdownExplanation = annotationResult.CleanMarkdown,
+                AnnotatedMarkdownExplanation = annotationResult.PersistedSource,
+                SpeechRanges = annotationResult.SpeechRanges.ToList(),
                 ProviderModelName = aiResult.ModelName,
                 CreatedAt = DateTime.UtcNow.ToUnixTimeSeconds(),
             };
             var newExplanationId = await wordExplanationRepository.InsertReturnIdentityAsync(newExplanation);
             newExplanation.Id = newExplanationId;
             return newExplanation;
+        }
+
+        private static SpeechAnnotationResult NormalizeExplanationResult(ExplanationResult result)
+        {
+            var source = !string.IsNullOrEmpty(result.AnnotatedMarkdown)
+                ? result.AnnotatedMarkdown
+                : result.Markdown ?? string.Empty;
+
+            return SpeechAnnotationParser.Normalize(source);
+        }
+
+        private static void MaterializeSpeechRanges(WordExplanation explanation)
+        {
+            if (explanation.AnnotatedMarkdownExplanation == null)
+            {
+                var legacyMarkdown = SpeechAnnotationParser.Normalize(explanation.MarkdownExplanation);
+                if (legacyMarkdown.IsRecoverable &&
+                    !string.Equals(legacyMarkdown.CleanMarkdown, explanation.MarkdownExplanation, StringComparison.Ordinal))
+                {
+                    explanation.MarkdownExplanation = legacyMarkdown.CleanMarkdown;
+                }
+
+                explanation.SpeechRanges = null;
+                return;
+            }
+
+            var annotationResult = SpeechAnnotationParser.Normalize(explanation.AnnotatedMarkdownExplanation);
+            if (!annotationResult.IsRecoverable)
+            {
+                explanation.SpeechRanges = new List<SpeechRange>();
+                return;
+            }
+
+            explanation.MarkdownExplanation = annotationResult.CleanMarkdown;
+            explanation.SpeechRanges = annotationResult.SpeechRanges.ToList();
         }
 
         // ...existing code...
@@ -978,6 +1054,11 @@ namespace NewWords.Api.Services
             var orderedExplanations = explanations
                 .OrderByDescending(e => e.CreatedAt)
                 .ToList();
+
+            foreach (var explanation in orderedExplanations)
+            {
+                MaterializeSpeechRanges(explanation);
+            }
 
             logger.LogInformation($"Found {orderedExplanations.Count} explanations for word collection {wordCollectionId}");
 

@@ -49,6 +49,18 @@ non-null and still in the future; otherwise they are **free**.
 
 Store receipt verification (which populates the entitlement row) is a separate ticket.
 
+## Explanation speech ranges
+
+Vocabulary responses keep the existing `MarkdownExplanation` text and add the optional
+`speechRanges` field. Each range is a zero-based UTF-16 half-open interval `{ "start": n,
+"end": n }` into the exact clean Markdown string, so clients can highlight learning-language
+text without parsing model annotations. The ranges are sorted and non-overlapping; a new
+unmarked explanation returns `[]`.
+
+Rows created before this contract have no private source and return `speechRanges: null` as a
+legacy signal. The server-only `AnnotatedMarkdownExplanation` source is never serialized, and
+the additive field is ignored by clients that use the existing response model.
+
 ## Email verification
 
 Authenticated users can request a verification link with `POST /Account/SendVerificationEmail`.

@@ -27,7 +27,9 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                  - Preserve the user's intent. If the input is a phrase, idiom, or comparison like "A vs B", explain the whole phrase or comparison instead of reducing it to one word.
                  - Only silently correct the input when it is clearly a typo of a single {{learningLanguageName}} word. Never mention the typo.
                  - If the input is not in {{learningLanguageName}}, say what it is usually called in {{learningLanguageName}} and explain the main usage differences if there are several options.
-                 - The first non-empty line must be only the canonical word or phrase in bold, for example **apple** or **fathom vs understand**. Put nothing else on that line.
+                 - The first non-empty line must be only the canonical word or phrase in bold, with the learning-language text marked inside the formatting, for example **[[target:apple]]** or **[[target:fathom vs understand]]**. Put nothing else on that line.
+                 - Wrap every speakable learning-language word, phrase, or complete sentence in `[[target:…]]`. Keep Markdown formatting outside the marker.
+                 - Do not mark IPA, glosses, translations, or native-language text. The markers are server-only and must not be explained to the user.
                  - No code blocks, no XML, no introductory filler, and no closing questions.
 
                  Required output:
@@ -46,8 +48,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                  - Do not omit the example sentences section or the related words section unless the input makes that impossible.
 
                  Examples:
-                 - Input: fathom vs understand -> first line: **fathom vs understand**
-                 - Input: ptofess -> first line: **profess**
+                 - Input: fathom vs understand -> first line: **[[target:fathom vs understand]]**
+                 - Input: ptofess -> first line: **[[target:profess]]**
                  """;
     }
 
@@ -198,13 +200,28 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                 };
             }
 
+            var rawMarkdown = firstChoice.Message.Content.Trim();
+            var annotationResult = SpeechAnnotationParser.Normalize(rawMarkdown);
+            if (!annotationResult.IsRecoverable)
+            {
+                errorMessage = "API response did not contain recoverable Markdown.";
+                return new ExplanationResult
+                {
+                    IsSuccess = false,
+                    ModelName = modelName,
+                    ErrorMessage = errorMessage
+                };
+            }
+
             success = true;
 
             return new ExplanationResult
             {
                 IsSuccess = true,
-                Markdown = firstChoice.Message.Content.Trim(),
+                Markdown = annotationResult.CleanMarkdown,
                 ModelName = modelName,
+                AnnotatedMarkdown = annotationResult.PersistedSource,
+                SpeechRanges = annotationResult.SpeechRanges
             };
         }
         catch (Exception ex)
@@ -499,7 +516,7 @@ public class LanguageService(IConfigurationService configurationService, ILogger
     /// Get markdown explanation using a specific agent (no fallback).
     /// Used when refreshing explanations to generate from a specific model.
     /// </summary>
-    public async Task<string> GetMarkdownExplanationAsync(
+    public async Task<ExplanationResult> GetMarkdownExplanationResultAsync(
         Agent agent,
         string wordText,
         string learningLanguageInEnglish,
@@ -516,6 +533,24 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         {
             throw new Exception($"Failed to generate explanation with {agent.Provider}:{agent.ModelName}: {result.ErrorMessage}");
         }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Get clean Markdown using a specific agent (no fallback).
+    /// </summary>
+    public async Task<string> GetMarkdownExplanationAsync(
+        Agent agent,
+        string wordText,
+        string learningLanguageInEnglish,
+        string explanationLanguageInEnglish)
+    {
+        var result = await GetMarkdownExplanationResultAsync(
+            agent,
+            wordText,
+            learningLanguageInEnglish,
+            explanationLanguageInEnglish);
 
         return result.Markdown ?? string.Empty;
     }

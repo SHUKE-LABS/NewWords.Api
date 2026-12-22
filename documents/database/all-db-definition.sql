@@ -135,6 +135,7 @@ CREATE TABLE `WordExplanations` (
   `WordLanguage` varchar(20) NOT NULL,
   `ExplanationLanguage` varchar(20) NOT NULL,
   `MarkdownExplanation` text,
+  `AnnotatedMarkdownExplanation` text,
   `Pronunciation` varchar(512) DEFAULT NULL,
   `Definitions` text,
   `Examples` text,
