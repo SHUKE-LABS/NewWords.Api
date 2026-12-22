@@ -682,8 +682,6 @@ namespace NewWords.Api.Services
                     !string.Equals(legacyMarkdown.CleanMarkdown, explanation.MarkdownExplanation, StringComparison.Ordinal))
                 {
                     explanation.MarkdownExplanation = legacyMarkdown.CleanMarkdown;
-                    explanation.SpeechRanges = legacyMarkdown.SpeechRanges.ToList();
-                    return;
                 }
 
                 explanation.SpeechRanges = null;
