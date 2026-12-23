@@ -62,7 +62,8 @@ public abstract class ExternalLoginAuthService(
         string email,
         bool emailVerified,
         string nativeLanguage,
-        string learningLanguage)
+        string learningLanguage,
+        bool languageSetupCompleted)
     {
         var user = new User
         {
@@ -73,6 +74,7 @@ public abstract class ExternalLoginAuthService(
             PasswordHash = string.Empty,
             NativeLanguage = nativeLanguage,
             CurrentLearningLanguage = learningLanguage,
+            LanguageSetupCompleted = languageSetupCompleted,
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         };
 

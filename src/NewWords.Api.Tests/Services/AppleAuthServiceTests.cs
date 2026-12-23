@@ -79,7 +79,11 @@ public class AppleAuthServiceTests
         GivenToken();
 
         var first = await CreateService().ResolveOrCreateUserAsync("identity-token", null);
-        var second = await CreateService().ResolveOrCreateUserAsync("identity-token", null);
+        var second = await CreateService().ResolveOrCreateUserAsync(
+            "identity-token",
+            null,
+            "en",
+            "en");
 
         second.Should().BeSameAs(first);
         _users.Should().ContainSingle();
@@ -103,6 +107,7 @@ public class AppleAuthServiceTests
         var result = await CreateService().ResolveOrCreateUserAsync("identity-token", null);
 
         result.Should().BeSameAs(existingUser);
+        existingUser.LanguageSetupCompleted.Should().BeFalse();
         _externalLogins.Should().ContainSingle(login =>
             login.UserId == existingUser.Id &&
             login.Provider == AppleAuthService.Provider &&
@@ -120,7 +125,24 @@ public class AppleAuthServiceTests
 
         result.Email.Should().Be(RelayEmail);
         result.EmailVerified.Should().Be(1);
+        result.LanguageSetupCompleted.Should().BeFalse();
         _externalLogins.Should().ContainSingle(login => login.UserId == 99);
+    }
+
+    [Fact]
+    public async Task ResolveOrCreateUserAsync_ExplicitEqualPair_CreatesCompletedUser()
+    {
+        GivenToken(email: RelayEmail, isPrivateEmail: true);
+
+        var result = await CreateService().ResolveOrCreateUserAsync(
+            "identity-token",
+            null,
+            "en",
+            "en");
+
+        result.LanguageSetupCompleted.Should().BeTrue();
+        result.NativeLanguage.Should().Be("en");
+        result.CurrentLearningLanguage.Should().Be("en");
     }
 
     [Fact]

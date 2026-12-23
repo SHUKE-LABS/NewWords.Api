@@ -47,6 +47,7 @@ namespace NewWords.Api.Services
                 PasswordHash = passwordHash,
                 NativeLanguage = request.NativeLanguage,
                 CurrentLearningLanguage = request.LearningLanguage,
+                LanguageSetupCompleted = true,
                 CreatedAt = DateTime.Now.ToUnixTimeSeconds(),
             };
 
@@ -65,7 +66,8 @@ namespace NewWords.Api.Services
                 UserId = id, // Assuming 'id' is the UserId
                 Email = newUser.Email,
                 NativeLanguage = newUser.NativeLanguage,
-                CurrentLearningLanguage = newUser.CurrentLearningLanguage
+                CurrentLearningLanguage = newUser.CurrentLearningLanguage,
+                LanguageSetupCompleted = newUser.LanguageSetupCompleted
             };
         }
 
@@ -104,12 +106,10 @@ namespace NewWords.Api.Services
                 throw new BusinessException("Invalid or expired sign-in ID token");
             }
 
-            var nativeLanguage = GoogleLoginRequest.NormalizeLanguage(request.NativeLanguage);
-            var learningLanguage = GoogleLoginRequest.NormalizeLanguage(request.LearningLanguage);
             var user = await googleAuthService.ResolveOrCreateUserAsync(
                 request.IdToken,
-                nativeLanguage,
-                learningLanguage);
+                request.NativeLanguage,
+                request.LearningLanguage);
 
             if (user.DeletedAt != null)
             {
@@ -138,7 +138,9 @@ namespace NewWords.Api.Services
 
             var user = await appleAuthService.ResolveOrCreateUserAsync(
                 request.IdToken,
-                request.AuthorizationCode);
+                request.AuthorizationCode,
+                request.NativeLanguage,
+                request.LearningLanguage);
 
             if (user.DeletedAt != null)
             {

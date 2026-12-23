@@ -47,6 +47,12 @@ namespace NewWords.Api.Entities
         public string CurrentLearningLanguage { get; set; } = string.Empty;
 
         /// <summary>
+        /// Whether the user explicitly completed language setup, independent of the selected codes.
+        /// </summary>
+        [SugarColumn(IsNullable = false, ColumnDataType = "tinyint(1)")]
+        public bool LanguageSetupCompleted { get; set; }
+
+        /// <summary>
         /// Timestamp when the user account was created (Required, Unix timestamp as long).
         /// </summary>
         [SugarColumn(IsNullable = false)]

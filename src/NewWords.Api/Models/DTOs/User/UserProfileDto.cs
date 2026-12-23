@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace NewWords.Api.Models.DTOs.User
 {
     /// <summary>
@@ -29,6 +31,9 @@ namespace NewWords.Api.Models.DTOs.User
         /// The language the user is currently learning (e.g., "en-US", "zh-CN").
         /// </summary>
         public string CurrentLearningLanguage { get; set; } = string.Empty;
+
+        [JsonPropertyName("languageSetupCompleted")]
+        public bool LanguageSetupCompleted { get; set; }
 
         /// <summary>
         /// Timestamp when the user account was created (Unix timestamp as long).

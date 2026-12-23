@@ -15,4 +15,18 @@ public sealed class AppleLoginRequest
 
     [JsonPropertyName("authorizationCode")]
     public string? AuthorizationCode { get; set; }
+
+    /// <summary>
+    /// Optional for older clients. The API uses the default language when omitted.
+    /// </summary>
+    [StringLength(20)]
+    [JsonPropertyName("nativeLanguage")]
+    public string? NativeLanguage { get; set; }
+
+    /// <summary>
+    /// Optional for older clients. The API uses the default language when omitted.
+    /// </summary>
+    [StringLength(20)]
+    [JsonPropertyName("learningLanguage")]
+    public string? LearningLanguage { get; set; }
 }
