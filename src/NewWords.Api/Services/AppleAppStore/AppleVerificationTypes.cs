@@ -37,6 +37,17 @@ namespace NewWords.Api.Services.AppleAppStore
     }
 
     /// <summary>
+    /// The Production App Store Server API rejected the request with HTTP 401. This is distinct
+    /// from other verification failures because pre-release apps can legitimately require the
+    /// Sandbox API while Apple's Production endpoint is not yet available for the app.
+    /// </summary>
+    public class AppleProductionUnauthorizedException : AppleReceiptVerificationException
+    {
+        public AppleProductionUnauthorizedException(string message, Exception? innerException = null)
+            : base(message, innerException) { }
+    }
+
+    /// <summary>
     /// The transaction could not be verified: JWS signature/cert-chain validation failed
     /// (tampered), a bundleId mismatch, or an unexpected App Store Server API error. Treated as a
     /// rejection — nothing is granted.

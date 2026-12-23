@@ -47,6 +47,12 @@ namespace NewWords.Api.Services.AppleAppStore
             {
                 response = await apiClient.GetTransactionInfo(transactionId);
             }
+            catch (ApiException ex) when (env == AppleEnv.Production
+                                          && ex.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                throw new AppleProductionUnauthorizedException(
+                    $"App Store Server API returned HTTP 401 for transaction {transactionId}.", ex);
+            }
             catch (ApiException ex) when (ex.ApiErrorCode == TransactionIdNotFoundErrorCode
                                           || ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
             {

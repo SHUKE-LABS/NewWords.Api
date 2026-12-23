@@ -133,3 +133,19 @@ request field.
    last, so `newwords.api:AppleSignIn:*` overrides substituted `appsettings.json` values.
 4. Keep outbound HTTPS access to `appleid.apple.com` available for JWKS, token exchange, and
    revocation.
+
+## App Store subscriptions
+
+`POST /Entitlement/VerifyApple` verifies the authoritative StoreKit 2 transaction with Apple's App
+Store Server API before granting the server-side premium entitlement. An unset `AppStore:Environment`
+tries Production first and falls back to Sandbox for a transaction-not-found response or a
+Production HTTP 401; a Sandbox failure still rejects the transaction.
+
+### Production operator steps
+
+1. The committed App Store bundle ID is `com.shukebeta.newwords`.
+2. Set repository variables `PRODUCTION_APP_STORE_KEY_ID` and `PRODUCTION_APP_STORE_ISSUER_ID`.
+3. Store the base64-encoded App Store `.p8` key as the repository secret
+   `PRODUCTION_APP_STORE_PRIVATE_KEY_B64`.
+4. Run the manually gated `Deploy NewWords.Api to production` workflow. Empty values emit a named
+   warning and leave placeholders in place; they do not crash-loop the service.

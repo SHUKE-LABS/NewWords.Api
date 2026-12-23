@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NewWords.Api.Constants;
 using NewWords.Api.Exceptions;
@@ -44,6 +48,42 @@ namespace NewWords.Api.Tests.Services
                 expiresMs / 1000,                       // stored as UNIX seconds
                 EntitlementConstants.AppleStore,        // "appstore"
                 OriginalTransactionId), Times.Once);
+        }
+
+        [Fact]
+        public async Task VerifyAndGrant_ProductionUnauthorizedThenSandboxTransaction_GrantsPremium()
+        {
+            var clientMock = new Mock<IAppStoreTransactionClient>();
+            clientMock.Setup(c => c.GetVerifiedTransactionAsync(AppleEnv.Production, TransactionId))
+                .ThrowsAsync(new AppleProductionUnauthorizedException("production returned 401"));
+
+            var expiresMs = NowMs() + 30L * 24 * 60 * 60 * 1000;
+            var sandboxTransaction = new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                "premium.monthly",
+                expiresMs,
+                0);
+            clientMock.Setup(c => c.GetVerifiedTransactionAsync(AppleEnv.Sandbox, TransactionId))
+                .ReturnsAsync(sandboxTransaction);
+
+            var verifier = new AppleTransactionVerifier(
+                clientMock.Object,
+                new ConfigurationBuilder().Build(),
+                NullLogger<AppleTransactionVerifier>.Instance);
+            var expectedStatus = new EntitlementStatusDto { Plan = "premium" };
+            _entitlementMock.Setup(e => e.GetStatusAsync(UserId)).ReturnsAsync(expectedStatus);
+
+            var result = await new AppStoreService(verifier, _entitlementMock.Object)
+                .VerifyAndGrantAsync(UserId, TransactionId);
+
+            result.Should().BeSameAs(expectedStatus);
+            _entitlementMock.Verify(e => e.UpsertAsync(
+                UserId,
+                expiresMs / 1000,
+                EntitlementConstants.AppleStore,
+                OriginalTransactionId), Times.Once);
+            clientMock.Verify(c => c.GetVerifiedTransactionAsync(AppleEnv.Production, TransactionId), Times.Once);
+            clientMock.Verify(c => c.GetVerifiedTransactionAsync(AppleEnv.Sandbox, TransactionId), Times.Once);
         }
 
         [Fact]
@@ -93,6 +133,35 @@ namespace NewWords.Api.Tests.Services
         }
 
         [Fact]
+        public async Task VerifyAndGrant_ProductionAndSandboxUnauthorized_Rejects42902WithoutUpsertAndLogsWarning()
+        {
+            var clientMock = new Mock<IAppStoreTransactionClient>();
+            clientMock.Setup(c => c.GetVerifiedTransactionAsync(AppleEnv.Production, TransactionId))
+                .ThrowsAsync(new AppleProductionUnauthorizedException("production returned 401"));
+            clientMock.Setup(c => c.GetVerifiedTransactionAsync(AppleEnv.Sandbox, TransactionId))
+                .ThrowsAsync(new AppleReceiptVerificationException("sandbox returned 401"));
+            var logger = new RecordingLogger();
+            var verifier = new AppleTransactionVerifier(
+                clientMock.Object,
+                new ConfigurationBuilder().Build(),
+                logger);
+
+            var service = new AppStoreService(verifier, _entitlementMock.Object);
+            var act = () => service.VerifyAndGrantAsync(UserId, TransactionId);
+
+            (await act.Should().ThrowAsync<BusinessException>())
+                .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
+            _entitlementMock.Verify(e => e.UpsertAsync(
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+            logger.Entries.Should().ContainSingle(entry =>
+                entry.Level == LogLevel.Warning
+                && entry.Message.Contains("Production", StringComparison.Ordinal)
+                && entry.Message.Contains(TransactionId, StringComparison.Ordinal));
+            clientMock.Verify(c => c.GetVerifiedTransactionAsync(AppleEnv.Production, TransactionId), Times.Once);
+            clientMock.Verify(c => c.GetVerifiedTransactionAsync(AppleEnv.Sandbox, TransactionId), Times.Once);
+        }
+
+        [Fact]
         public async Task VerifyAndGrant_TamperedTransaction_RejectsAndGrantsNothing()
         {
             _verifierMock.Setup(v => v.VerifyAsync(TransactionId))
@@ -124,6 +193,35 @@ namespace NewWords.Api.Tests.Services
             _entitlementMock.Verify(e => e.UpsertAsync(
                 UserId, expiresMs / 1000, EntitlementConstants.AppleStore, OriginalTransactionId), Times.Once);
             _entitlementMock.Verify(e => e.GetStatusAsync(UserId), Times.Once);
+        }
+
+        private sealed class RecordingLogger : ILogger<AppleTransactionVerifier>
+        {
+            public List<(LogLevel Level, string Message)> Entries { get; } = new();
+
+            public IDisposable BeginScope<TState>(TState state) where TState : notnull
+                => NoOpDisposable.Instance;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                Entries.Add((logLevel, formatter(state, exception)));
+            }
+
+            private sealed class NoOpDisposable : IDisposable
+            {
+                public static readonly NoOpDisposable Instance = new();
+
+                public void Dispose()
+                {
+                }
+            }
         }
     }
 }

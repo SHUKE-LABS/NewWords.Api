@@ -11,7 +11,8 @@ namespace NewWords.Api.Services.interfaces
     {
         /// <summary>
         /// Resolves and verifies the transaction. When <c>AppStore:Environment</c> is unset, tries
-        /// Production then falls back to Sandbox on <see cref="AppleTransactionNotFoundException"/>.
+        /// Production then falls back to Sandbox on <see cref="AppleTransactionNotFoundException"/>
+        /// or <see cref="AppleProductionUnauthorizedException"/>.
         /// </summary>
         /// <exception cref="AppleTransactionNotFoundException">Not found in any tried environment.</exception>
         /// <exception cref="AppleReceiptVerificationException">Verification failed (tampered/mismatch/API error).</exception>
