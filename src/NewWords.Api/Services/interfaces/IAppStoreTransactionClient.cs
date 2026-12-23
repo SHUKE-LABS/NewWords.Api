@@ -16,6 +16,7 @@ namespace NewWords.Api.Services.interfaces
         /// bundleId matches.
         /// </summary>
         /// <exception cref="AppleTransactionNotFoundException">Not found in this environment (drives fallback).</exception>
+        /// <exception cref="AppleProductionUnauthorizedException">Production returned HTTP 401 (drives fallback).</exception>
         /// <exception cref="AppleReceiptVerificationException">Signature/bundleId/other verification failure.</exception>
         Task<AppleVerifiedTransaction> GetVerifiedTransactionAsync(AppleEnv env, string transactionId);
     }

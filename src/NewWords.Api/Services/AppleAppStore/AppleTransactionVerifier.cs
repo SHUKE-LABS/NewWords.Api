@@ -10,7 +10,8 @@ namespace NewWords.Api.Services.AppleAppStore
     /// </summary>
     public class AppleTransactionVerifier(
         IAppStoreTransactionClient client,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ILogger<AppleTransactionVerifier> logger)
         : IAppleTransactionVerifier
     {
         public async Task<AppleVerifiedTransaction> VerifyAsync(string transactionId)
@@ -30,10 +31,17 @@ namespace NewWords.Api.Services.AppleAppStore
             }
 
             // Unset: query Production first, then fall back to Sandbox when Apple reports the
-            // transaction is unknown there (a sandbox transaction looked up in Production).
+            // transaction is unknown there or Production is not yet accepting this app's key.
             try
             {
                 return await client.GetVerifiedTransactionAsync(AppleEnv.Production, transactionId);
+            }
+            catch (AppleProductionUnauthorizedException)
+            {
+                logger.LogWarning(
+                    "Apple App Store Production returned HTTP 401 for transaction {TransactionId}; trying Sandbox",
+                    transactionId);
+                return await client.GetVerifiedTransactionAsync(AppleEnv.Sandbox, transactionId);
             }
             catch (AppleTransactionNotFoundException)
             {

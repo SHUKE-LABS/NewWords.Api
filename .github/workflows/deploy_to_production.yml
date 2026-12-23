@@ -65,6 +65,9 @@ jobs:
           APPLE_SIGN_IN_TEAM_ID: ${{ vars.PRODUCTION_APPLE_SIGN_IN_TEAM_ID }}
           APPLE_SIGN_IN_KEY_ID: ${{ vars.PRODUCTION_APPLE_SIGN_IN_KEY_ID }}
           APPLE_SIGN_IN_PRIVATE_KEY_B64: ${{ secrets.PRODUCTION_APPLE_SIGN_IN_PRIVATE_KEY_B64 }}
+          APP_STORE_KEY_ID: ${{ vars.PRODUCTION_APP_STORE_KEY_ID }}
+          APP_STORE_ISSUER_ID: ${{ vars.PRODUCTION_APP_STORE_ISSUER_ID }}
+          APP_STORE_PRIVATE_KEY_B64: ${{ secrets.PRODUCTION_APP_STORE_PRIVATE_KEY_B64 }}
         run: |
           dotnet publish --configuration Release --output ./publish
           # Ship the migration scripts + runner so the deploy can apply pending
@@ -109,6 +112,21 @@ jobs:
             echo "::warning::PRODUCTION_APPLE_SIGN_IN_PRIVATE_KEY_B64 is empty; keeping the Apple private-key placeholder."
           else
             sed -i "s|APPLE_SIGN_IN_PRIVATE_KEY_B64|$APPLE_SIGN_IN_PRIVATE_KEY_B64|g" ./publish/appsettings.json
+          fi
+          if [ -z "$APP_STORE_KEY_ID" ]; then
+            echo "::warning::PRODUCTION_APP_STORE_KEY_ID is empty; keeping the App Store key-ID placeholder."
+          else
+            sed -i "s/APPLE_KEY_ID/$APP_STORE_KEY_ID/g" ./publish/appsettings.json
+          fi
+          if [ -z "$APP_STORE_ISSUER_ID" ]; then
+            echo "::warning::PRODUCTION_APP_STORE_ISSUER_ID is empty; keeping the App Store issuer-ID placeholder."
+          else
+            sed -i "s/APPLE_ISSUER_ID/$APP_STORE_ISSUER_ID/g" ./publish/appsettings.json
+          fi
+          if [ -z "$APP_STORE_PRIVATE_KEY_B64" ]; then
+            echo "::warning::PRODUCTION_APP_STORE_PRIVATE_KEY_B64 is empty; keeping the App Store private-key placeholder."
+          else
+            sed -i "s|APPLE_APP_STORE_PRIVATE_KEY|$APP_STORE_PRIVATE_KEY_B64|g" ./publish/appsettings.json
           fi
           if [ -z "$SEQ_API_KEY" ]; then
             echo "::warning::PRODUCTION_SEQ_API_KEY is empty; keeping the Seq API-key placeholder."
