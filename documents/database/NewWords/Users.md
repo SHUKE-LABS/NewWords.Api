@@ -10,6 +10,7 @@
  PasswordHash            | varchar(200) | NO   |         |
  NativeLanguage          | varchar(20)  | NO   |         |
  CurrentLearningLanguage | varchar(20)  | NO   |         |
+ LanguageSetupCompleted  | tinyint(1)   | NO   | 1       | Whether the user explicitly completed language setup
  CreatedAt               | bigint       | NO   |         |
  UpdatedAt               | bigint       | YES  |         |
  DeletedAt               | bigint       | YES  |         |

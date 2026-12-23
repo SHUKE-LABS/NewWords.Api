@@ -72,11 +72,13 @@ namespace NewWords.Api.Tests.Services
                 LearningLanguage = "zh-CN",
             };
 
-            await service.RegisterAsync(request, JwtConfig);
+            var session = await service.RegisterAsync(request, JwtConfig);
 
             inserted.Should().NotBeNull();
             inserted!.PasswordHash.Should().StartWith("$2");
             BCrypt.Net.BCrypt.Verify(request.Password, inserted.PasswordHash).Should().BeTrue();
+            inserted.LanguageSetupCompleted.Should().BeTrue();
+            session.LanguageSetupCompleted.Should().BeTrue();
         }
 
         [Fact]
@@ -197,7 +199,7 @@ namespace NewWords.Api.Tests.Services
         }
 
         [Fact]
-        public async Task GoogleLoginAsync_UsesLanguageFallbackAndReturnsFullSession()
+        public async Task GoogleLoginAsync_UsesLanguageFallbackAndReturnsIncompleteSession()
         {
             var user = new User
             {
@@ -207,7 +209,7 @@ namespace NewWords.Api.Tests.Services
                 CurrentLearningLanguage = "en",
             };
             _googleAuthServiceMock
-                .Setup(service => service.ResolveOrCreateUserAsync("google-token", "en", "en"))
+                .Setup(service => service.ResolveOrCreateUserAsync("google-token", null, null))
                 .ReturnsAsync(user);
 
             var session = await CreateService().GoogleLoginAsync(
@@ -219,6 +221,34 @@ namespace NewWords.Api.Tests.Services
             session.Email.Should().Be(user.Email);
             session.NativeLanguage.Should().Be("en");
             session.CurrentLearningLanguage.Should().Be("en");
+            session.LanguageSetupCompleted.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task GoogleLoginAsync_ExplicitEqualPairReturnsCompletedSession()
+        {
+            var user = new User
+            {
+                Id = 19,
+                Email = "google@example.com",
+                NativeLanguage = "en",
+                CurrentLearningLanguage = "en",
+                LanguageSetupCompleted = true,
+            };
+            _googleAuthServiceMock
+                .Setup(service => service.ResolveOrCreateUserAsync("google-token", "en", "en"))
+                .ReturnsAsync(user);
+
+            var session = await CreateService().GoogleLoginAsync(
+                new GoogleLoginRequest
+                {
+                    IdToken = "google-token",
+                    NativeLanguage = "en",
+                    LearningLanguage = "en",
+                },
+                JwtConfig);
+
+            session.LanguageSetupCompleted.Should().BeTrue();
         }
 
         [Fact]
@@ -232,7 +262,11 @@ namespace NewWords.Api.Tests.Services
                 CurrentLearningLanguage = "en",
             };
             _appleAuthServiceMock
-                .Setup(service => service.ResolveOrCreateUserAsync("apple-token", "authorization-code"))
+                .Setup(service => service.ResolveOrCreateUserAsync(
+                    "apple-token",
+                    "authorization-code",
+                    null,
+                    null))
                 .ReturnsAsync(user);
 
             var session = await CreateService().AppleLoginAsync(
@@ -248,6 +282,39 @@ namespace NewWords.Api.Tests.Services
             session.Email.Should().Be(user.Email);
             session.NativeLanguage.Should().Be("en");
             session.CurrentLearningLanguage.Should().Be("en");
+            session.LanguageSetupCompleted.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task AppleLoginAsync_ExplicitPairReturnsCompletedSession()
+        {
+            var user = new User
+            {
+                Id = 23,
+                Email = "apple@example.com",
+                NativeLanguage = "zh-CN",
+                CurrentLearningLanguage = "en",
+                LanguageSetupCompleted = true,
+            };
+            _appleAuthServiceMock
+                .Setup(service => service.ResolveOrCreateUserAsync(
+                    "apple-token",
+                    "authorization-code",
+                    "zh-CN",
+                    "en"))
+                .ReturnsAsync(user);
+
+            var session = await CreateService().AppleLoginAsync(
+                new AppleLoginRequest
+                {
+                    IdToken = "apple-token",
+                    AuthorizationCode = "authorization-code",
+                    NativeLanguage = "zh-CN",
+                    LearningLanguage = "en",
+                },
+                JwtConfig);
+
+            session.LanguageSetupCompleted.Should().BeTrue();
         }
     }
 }

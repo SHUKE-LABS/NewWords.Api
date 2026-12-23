@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS Users (
     PasswordHash VARCHAR(200) NOT NULL,
     NativeLanguage VARCHAR(20) NOT NULL,
     CurrentLearningLanguage VARCHAR(20) NOT NULL,
+    LanguageSetupCompleted TINYINT(1) NOT NULL DEFAULT 1,
     CreatedAt BIGINT NOT NULL
 );
 

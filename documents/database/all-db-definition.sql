@@ -93,6 +93,7 @@ CREATE TABLE `Users` (
   `PasswordHash` varchar(200) NOT NULL,
   `NativeLanguage` varchar(20) NOT NULL,
   `CurrentLearningLanguage` varchar(20) NOT NULL,
+  `LanguageSetupCompleted` tinyint(1) NOT NULL DEFAULT '1',
   `CreatedAt` bigint NOT NULL,
   `UpdatedAt` bigint DEFAULT NULL,
   `DeletedAt` bigint DEFAULT NULL,

@@ -36,7 +36,11 @@ public sealed class AppleAuthService(
         return await IsSubjectLinkedToUserAsync(userId, Provider, payload.Subject);
     }
 
-    public async Task<User> ResolveOrCreateUserAsync(string idToken, string? authorizationCode)
+    public async Task<User> ResolveOrCreateUserAsync(
+        string idToken,
+        string? authorizationCode,
+        string? nativeLanguage = null,
+        string? learningLanguage = null)
     {
         var payload = await appleIdTokenVerifier.VerifyAsync(idToken);
         var refreshToken = await ExchangeAuthorizationCodeAsync(authorizationCode);
@@ -75,11 +79,15 @@ public sealed class AppleAuthService(
 
             try
             {
+                var hasExplicitLanguagePair =
+                    !string.IsNullOrWhiteSpace(nativeLanguage) &&
+                    !string.IsNullOrWhiteSpace(learningLanguage);
                 user = await CreateUserAsync(
                     email,
                     payload.EmailVerified,
-                    GoogleLoginRequest.NormalizeLanguage(null),
-                    GoogleLoginRequest.NormalizeLanguage(null));
+                    GoogleLoginRequest.NormalizeLanguage(nativeLanguage),
+                    GoogleLoginRequest.NormalizeLanguage(learningLanguage),
+                    hasExplicitLanguagePair);
             }
             catch (Exception exception) when (
                 exception.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase))

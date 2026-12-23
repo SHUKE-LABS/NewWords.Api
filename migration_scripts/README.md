@@ -135,6 +135,14 @@ UTF-16 speech ranges without exposing model annotations. Existing rows remain va
 source and legacy null `speechRanges`. The migration is idempotent and is applied before the
 service restart.
 
+### 15: Explicit Language Setup Completion
+This migration adds the non-null `Users.LanguageSetupCompleted` flag with a default of `1`.
+Existing accounts keep their `NativeLanguage` and `CurrentLearningLanguage` values and are treated
+as complete, including legacy accounts whose codes happen to be equal. New password registrations,
+explicit external-login pairs, and successful language updates set the flag explicitly; external
+accounts created without a complete pair remain incomplete. The migration is idempotent and is
+applied before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

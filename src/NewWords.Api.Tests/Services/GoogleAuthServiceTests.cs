@@ -68,9 +68,10 @@ public class GoogleAuthServiceTests
         _userRepository.Setup(repository => repository.GetByIdAsync(linkedUser.Id))
             .ReturnsAsync(linkedUser);
 
-        var result = await CreateService().ResolveOrCreateUserAsync("valid-token");
+        var result = await CreateService().ResolveOrCreateUserAsync("valid-token", "en", "en");
 
         result.Should().BeSameAs(linkedUser);
+        linkedUser.LanguageSetupCompleted.Should().BeFalse();
         _userRepository.Verify(
             repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()), Times.Never);
         _externalLoginRepository.Verify(
@@ -105,6 +106,7 @@ public class GoogleAuthServiceTests
         var result = await CreateService().ResolveOrCreateUserAsync("valid-token");
 
         result.Should().BeSameAs(existingUser);
+        existingUser.LanguageSetupCompleted.Should().BeFalse();
         _userRepository.Verify(
             repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()), Times.Never);
         _externalLoginRepository.Verify(
@@ -182,10 +184,71 @@ public class GoogleAuthServiceTests
         insertedUser.EmailVerified.Should().Be(1);
         insertedUser.NativeLanguage.Should().Be("en");
         insertedUser.CurrentLearningLanguage.Should().Be("en");
+        insertedUser.LanguageSetupCompleted.Should().BeFalse();
         insertedLogin.Should().NotBeNull();
         insertedLogin!.UserId.Should().Be(99);
         insertedLogin.Provider.Should().Be(GoogleAuthService.Provider);
         insertedLogin.ProviderSubject.Should().Be("new-subject");
+    }
+
+    [Fact]
+    public async Task ResolveOrCreateUserAsync_ExplicitEqualPair_CreatesCompletedUser()
+    {
+        User? insertedUser = null;
+        _verifier.Setup(verifier => verifier.VerifyAsync("valid-token"))
+            .ReturnsAsync(Payload("new-subject", "new@example.com", true));
+        _externalLoginRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserExternalLogin, bool>>>(), null))
+            .ReturnsAsync((UserExternalLogin?)null);
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync((User?)null);
+        _userRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()))
+            .Callback<User>(user => insertedUser = user)
+            .ReturnsAsync(99);
+        _externalLoginRepository
+            .Setup(repository => repository.InsertAsync(It.IsAny<UserExternalLogin>()))
+            .ReturnsAsync(true);
+
+        await CreateService().ResolveOrCreateUserAsync("valid-token", "en", "en");
+
+        insertedUser.Should().NotBeNull();
+        insertedUser!.NativeLanguage.Should().Be("en");
+        insertedUser.CurrentLearningLanguage.Should().Be("en");
+        insertedUser.LanguageSetupCompleted.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResolveOrCreateUserAsync_PartialPairKeepsPerFieldDefaultAndRemainsIncomplete()
+    {
+        User? insertedUser = null;
+        _verifier.Setup(verifier => verifier.VerifyAsync("valid-token"))
+            .ReturnsAsync(Payload("new-subject", "new@example.com", true));
+        _externalLoginRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserExternalLogin, bool>>>(), null))
+            .ReturnsAsync((UserExternalLogin?)null);
+        _userRepository
+            .Setup(repository => repository.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<User, bool>>>(), null))
+            .ReturnsAsync((User?)null);
+        _userRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<User>()))
+            .Callback<User>(user => insertedUser = user)
+            .ReturnsAsync(99);
+        _externalLoginRepository
+            .Setup(repository => repository.InsertAsync(It.IsAny<UserExternalLogin>()))
+            .ReturnsAsync(true);
+
+        await CreateService().ResolveOrCreateUserAsync("valid-token", "zh-CN", null);
+
+        insertedUser.Should().NotBeNull();
+        insertedUser!.NativeLanguage.Should().Be("zh-CN");
+        insertedUser.CurrentLearningLanguage.Should().Be("en");
+        insertedUser.LanguageSetupCompleted.Should().BeFalse();
     }
 
     [Fact]

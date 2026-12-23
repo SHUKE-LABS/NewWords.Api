@@ -29,6 +29,7 @@ namespace NewWords.Api.Services
                 EmailVerified = user.EmailVerified,
                 NativeLanguage = user.NativeLanguage,
                 CurrentLearningLanguage = user.CurrentLearningLanguage,
+                LanguageSetupCompleted = user.LanguageSetupCompleted,
                 CreatedAt = user.CreatedAt
             };
         }
@@ -42,14 +43,35 @@ namespace NewWords.Api.Services
                 return false; // User not found
             }
 
+            var originalNativeLanguage = user.NativeLanguage;
+            var originalLearningLanguage = user.CurrentLearningLanguage;
+            var originalLanguageSetupCompleted = user.LanguageSetupCompleted;
+
             // Update allowed fields
             user.NativeLanguage = updateDto.NativeLanguage;
             user.CurrentLearningLanguage = updateDto.CurrentLearningLanguage;
+            user.LanguageSetupCompleted = true;
 
-            // Update the entity
-            var result = await _userRepository.UpdateAsync(user);
+            try
+            {
+                // Update the entity and completion flag together in one write.
+                var result = await _userRepository.UpdateAsync(user);
+                if (!result)
+                {
+                    user.NativeLanguage = originalNativeLanguage;
+                    user.CurrentLearningLanguage = originalLearningLanguage;
+                    user.LanguageSetupCompleted = originalLanguageSetupCompleted;
+                }
 
-            return result; // Returns true if update was successful
+                return result;
+            }
+            catch
+            {
+                user.NativeLanguage = originalNativeLanguage;
+                user.CurrentLearningLanguage = originalLearningLanguage;
+                user.LanguageSetupCompleted = originalLanguageSetupCompleted;
+                throw;
+            }
         }
     }
 }

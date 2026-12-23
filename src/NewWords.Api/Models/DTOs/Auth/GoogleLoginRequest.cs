@@ -6,9 +6,9 @@ namespace NewWords.Api.Models.DTOs.Auth;
 public class GoogleLoginRequest
 {
     /// <summary>
-    /// Stored for both languages when a first Google or Apple sign-in sends none.
-    /// The app reads two equal languages as "never chosen" and then asks the user,
-    /// so the two defaults must stay equal.
+    /// Fallback stored for each language when a first external sign-in omits that value.
+    /// Completion is persisted separately, so an explicit equal pair remains distinguishable
+    /// from these defaults.
     /// </summary>
     public const string DefaultLanguage = "en";
 

@@ -79,7 +79,9 @@ NewWords currently has no email-change endpoint; if one is added later, it must 
 
 `POST /Auth/GoogleLogin` accepts a Google ID token in `idToken` and returns the same JWT session
 shape as password login. New clients may also send `nativeLanguage` and `learningLanguage`; both
-default to `en` when omitted so a new account always has usable language values. The API validates
+default independently to `en` when omitted so a new account always has usable language values. A
+new Google account has `languageSetupCompleted: true` only when both language fields are supplied;
+an omitted or partial pair remains `false`, even when its stored defaults are equal. The API validates
 the token audience against `GoogleOAuth:ClientId` and fetches Google's signing certificates at
 runtime, so production must allow outbound HTTPS access to Google's authentication endpoints.
 
@@ -101,14 +103,22 @@ existing empty body; the token must not be placed in a query string.
 ## Sign in with Apple
 
 `POST /Auth/AppleLogin` accepts an Apple identity token in `idToken` and an optional
-`authorizationCode`. It returns the same JWT session shape as password and Google login. Apple
-subjects are matched first. A verified non-relay email may link an existing verified account;
+`authorizationCode`, plus optional `nativeLanguage` and `learningLanguage` fields. It returns the
+same JWT session shape as password and Google login. A new Apple account follows the same explicit
+pair rule for `languageSetupCompleted`; token-only clients remain incomplete with usable default
+language values. Apple subjects are matched first. A verified non-relay email may link an existing verified account;
 private-relay emails never link by email, but a first-time relay sign-in creates an account using
 that relay address. An already-used relay address and a token without an email are rejected.
 
 For an Apple-only account, `DELETE /account/delete` accepts the same optional JSON body as Google
 (`{"idToken":"<fresh Apple ID token>"}`). Stored Apple refresh tokens are revoked before local
 deletion; a provider outage is logged and does not block deletion.
+
+All password, Google, and Apple login responses include the existing language fields plus the
+boolean `languageSetupCompleted`. `GET /User/MyProfile` exposes the same persisted value for account
+restoration. Email registration sets it to `true` because both language fields are required. The
+flag is controlled by registration and successful language updates; it is not an accepted update
+request field.
 
 ### Production operator steps
 

@@ -67,11 +67,15 @@ public sealed class GoogleAuthService(
 
             try
             {
+                var hasExplicitLanguagePair =
+                    !string.IsNullOrWhiteSpace(nativeLanguage) &&
+                    !string.IsNullOrWhiteSpace(learningLanguage);
                 user = await CreateUserAsync(
                     email,
                     payload.EmailVerified,
                     GoogleLoginRequest.NormalizeLanguage(nativeLanguage),
-                    GoogleLoginRequest.NormalizeLanguage(learningLanguage));
+                    GoogleLoginRequest.NormalizeLanguage(learningLanguage),
+                    hasExplicitLanguagePair);
             }
             catch (Exception exception) when (
                 exception.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase))
