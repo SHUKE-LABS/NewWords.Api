@@ -1062,10 +1062,11 @@ namespace NewWords.Api.Services
 
             logger.LogInformation($"Found {orderedExplanations.Count} explanations for word collection {wordCollectionId}");
 
-            // Get user's default explanation ID
-            var userWord = await userWordRepository.GetFirstOrDefaultAsync(uw =>
-                uw.UserId == userId &&
-                uw.WordCollectionId == wordCollectionId);
+            // Get the user's default explanation from this language pair only.
+            var userWord = await GetUserWordForExplanationIdsAsync(
+                userId,
+                wordCollectionId,
+                orderedExplanations.Select(e => e.Id));
 
             return new Models.DTOs.Vocabulary.ExplanationsResponse
             {
@@ -1093,10 +1094,17 @@ namespace NewWords.Api.Services
                 throw new InvalidOperationException("Explanation does not belong to this word");
             }
 
-            // Update user's default
-            var userWord = await userWordRepository.GetFirstOrDefaultAsync(uw =>
-                uw.UserId == userId &&
-                uw.WordCollectionId == wordCollectionId);
+            var pairExplanationIds = (await wordExplanationRepository.GetListAsync(we =>
+                    we.WordCollectionId == wordCollectionId &&
+                    we.LearningLanguage == explanation.LearningLanguage &&
+                    we.ExplanationLanguage == explanation.ExplanationLanguage))
+                .Select(we => we.Id);
+
+            // Update the user's default from the new explanation's language pair only.
+            var userWord = await GetUserWordForExplanationIdsAsync(
+                userId,
+                wordCollectionId,
+                pairExplanationIds);
 
             if (userWord == null)
             {
@@ -1110,6 +1118,23 @@ namespace NewWords.Api.Services
             await userWordRepository.UpdateAsync(userWord);
 
             logger.LogInformation($"Switched default explanation for user {userId}, word collection {wordCollectionId} to explanation {newExplanationId}");
+        }
+
+        private async Task<UserWord?> GetUserWordForExplanationIdsAsync(
+            int userId,
+            long wordCollectionId,
+            IEnumerable<long> explanationIds)
+        {
+            var candidateExplanationIds = explanationIds.ToArray();
+            if (candidateExplanationIds.Length == 0)
+            {
+                return null;
+            }
+
+            return await userWordRepository.GetFirstOrDefaultAsync(uw =>
+                uw.UserId == userId &&
+                uw.WordCollectionId == wordCollectionId &&
+                candidateExplanationIds.Contains(uw.WordExplanationId));
         }
     }
 }

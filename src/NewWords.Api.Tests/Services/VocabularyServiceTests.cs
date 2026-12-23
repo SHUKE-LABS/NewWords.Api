@@ -67,6 +67,215 @@ namespace NewWords.Api.Tests.Services
             rateLimiter ?? _lookupRateLimiterMock.Object
         );
 
+        [Fact]
+        public async Task GetAllExplanationsForWordAsync_ReturnsDefaultFromRequestedLanguagePair()
+        {
+            const int userId = 7;
+            const long wordCollectionId = 5;
+            var explanations = new List<WordExplanation>
+            {
+                new()
+                {
+                    Id = 101,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "en",
+                    CreatedAt = 1,
+                    MarkdownExplanation = "English explanation"
+                },
+                new()
+                {
+                    Id = 201,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "zh-CN",
+                    CreatedAt = 2,
+                    MarkdownExplanation = "Chinese explanation"
+                }
+            };
+            var userWords = new List<UserWord>
+            {
+                new() { UserId = userId, WordCollectionId = wordCollectionId, WordExplanationId = 101 },
+                new() { UserId = userId, WordCollectionId = wordCollectionId, WordExplanationId = 201 }
+            };
+
+            _wordExplanationRepoMock.Setup(r => r.GetListAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), null, true))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> predicate, string? _, bool _) =>
+                    explanations.Where(predicate.Compile()).ToList());
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<UserWord, bool>> predicate, string? _) =>
+                    userWords.FirstOrDefault(predicate.Compile()));
+
+            var service = CreateService();
+
+            var englishResult = await service.GetAllExplanationsForWordAsync(
+                userId, wordCollectionId, "en", "en");
+            var chineseResult = await service.GetAllExplanationsForWordAsync(
+                userId, wordCollectionId, "en", "zh-CN");
+
+            englishResult.UserDefaultExplanationId.Should().Be(101);
+            chineseResult.UserDefaultExplanationId.Should().Be(201);
+        }
+
+        [Fact]
+        public async Task SwitchUserDefaultExplanationAsync_UpdatesOnlyRequestedLanguagePair()
+        {
+            const int userId = 7;
+            const long wordCollectionId = 5;
+            var explanations = new List<WordExplanation>
+            {
+                new()
+                {
+                    Id = 101,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "en"
+                },
+                new()
+                {
+                    Id = 201,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "zh-CN"
+                },
+                new()
+                {
+                    Id = 202,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "zh-CN"
+                }
+            };
+            var englishUserWord = new UserWord
+            {
+                UserId = userId,
+                WordCollectionId = wordCollectionId,
+                WordExplanationId = 101
+            };
+            var chineseUserWord = new UserWord
+            {
+                UserId = userId,
+                WordCollectionId = wordCollectionId,
+                WordExplanationId = 201
+            };
+            var userWords = new List<UserWord> { englishUserWord, chineseUserWord };
+
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> predicate, string? _) =>
+                    explanations.FirstOrDefault(predicate.Compile()));
+            _wordExplanationRepoMock.Setup(r => r.GetListAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), null, true))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> predicate, string? _, bool _) =>
+                    explanations.Where(predicate.Compile()).ToList());
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<UserWord, bool>> predicate, string? _) =>
+                    userWords.FirstOrDefault(predicate.Compile()));
+            _userWordRepoMock.Setup(r => r.UpdateAsync(It.IsAny<UserWord>())).ReturnsAsync(true);
+
+            var service = CreateService();
+
+            await service.SwitchUserDefaultExplanationAsync(userId, wordCollectionId, 202);
+
+            englishUserWord.WordExplanationId.Should().Be(101);
+            chineseUserWord.WordExplanationId.Should().Be(202);
+            _userWordRepoMock.Verify(r => r.UpdateAsync(chineseUserWord), Times.Once);
+            _userWordRepoMock.Verify(r => r.UpdateAsync(englishUserWord), Times.Never);
+        }
+
+        [Fact]
+        public async Task GetAllExplanationsForWordAsync_ReturnsNullDefaultWhenLanguagePairIsNotSaved()
+        {
+            const int userId = 7;
+            const long wordCollectionId = 5;
+            var explanations = new List<WordExplanation>
+            {
+                new()
+                {
+                    Id = 101,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "en",
+                    MarkdownExplanation = "English explanation"
+                }
+            };
+            var userWords = new List<UserWord>
+            {
+                new() { UserId = userId, WordCollectionId = wordCollectionId, WordExplanationId = 101 }
+            };
+
+            _wordExplanationRepoMock.Setup(r => r.GetListAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), null, true))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> predicate, string? _, bool _) =>
+                    explanations.Where(predicate.Compile()).ToList());
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<UserWord, bool>> predicate, string? _) =>
+                    userWords.FirstOrDefault(predicate.Compile()));
+
+            var service = CreateService();
+
+            var result = await service.GetAllExplanationsForWordAsync(
+                userId, wordCollectionId, "en", "zh-CN");
+
+            result.UserDefaultExplanationId.Should().BeNull();
+            _userWordRepoMock.Verify(r => r.GetFirstOrDefaultAsync(
+                It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task SwitchUserDefaultExplanationAsync_ThrowsWhenLanguagePairIsNotSaved()
+        {
+            const int userId = 7;
+            const long wordCollectionId = 5;
+            var newExplanation = new WordExplanation
+            {
+                Id = 202,
+                WordCollectionId = wordCollectionId,
+                LearningLanguage = "en",
+                ExplanationLanguage = "zh-CN"
+            };
+            var explanations = new List<WordExplanation>
+            {
+                new()
+                {
+                    Id = 101,
+                    WordCollectionId = wordCollectionId,
+                    LearningLanguage = "en",
+                    ExplanationLanguage = "en"
+                },
+                newExplanation
+            };
+            var userWords = new List<UserWord>
+            {
+                new() { UserId = userId, WordCollectionId = wordCollectionId, WordExplanationId = 101 }
+            };
+
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> predicate, string? _) =>
+                    explanations.FirstOrDefault(predicate.Compile()));
+            _wordExplanationRepoMock.Setup(r => r.GetListAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), null, true))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> predicate, string? _, bool _) =>
+                    explanations.Where(predicate.Compile()).ToList());
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<UserWord, bool>> predicate, string? _) =>
+                    userWords.FirstOrDefault(predicate.Compile()));
+
+            var service = CreateService();
+
+            var act = () => service.SwitchUserDefaultExplanationAsync(userId, wordCollectionId, 202);
+
+            await act.Should().ThrowAsync<BusinessException>()
+                .WithMessage("User word not found");
+            _userWordRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserWord>()), Times.Never);
+        }
+
         // ---- EnsureCanonicalWordAsync (direct calls; formerly reflection) ----
 
         [Fact]
