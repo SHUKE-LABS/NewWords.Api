@@ -92,10 +92,10 @@ existing empty body; the token must not be placed in a query string.
 
 ### Production operator steps
 
-1. In Google Cloud project `happy-notes-424419`, create/configure the Android OAuth client for
-   package `com.shukebeta.newwords` and the production release certificate SHA-1.
-2. Set the resulting public client ID as the GitHub repository variable
-   `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`. No Google client secret is needed or committed.
+1. The OAuth clients (web, iOS, Android) are in Google Cloud project `new-words-api`.
+2. The GitHub repository variable `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID` holds the **web** client ID,
+   the audience of the ID tokens from every platform. A change takes effect at the next production
+   deploy. No Google client secret is needed or committed.
 3. Keep outbound HTTPS access to Google authentication/certificate endpoints available to the API.
 
 ## Sign in with Apple

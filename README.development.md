@@ -98,7 +98,7 @@ values local or in deployment configuration; never commit them. Production deplo
 `PRODUCTION_RESEND_API_KEY` repository secret and the `PRODUCTION_EMAIL_FROM_ADDRESS` repository
 variable.
 
-Google sign-in uses the public OAuth client ID for the Android package `com.shukebeta.newwords`:
+Google sign-in uses the public **web** OAuth client ID as the token audience for every platform:
 
 ```json
 {
@@ -108,8 +108,7 @@ Google sign-in uses the public OAuth client ID for the Android package `com.shuk
 }
 ```
 
-Create that client in Google Cloud project `happy-notes-424419`; do not use HappyNotes' client
-ID. The API validates ID tokens against this audience and needs outbound HTTPS access to Google's
+The client is in Google Cloud project `new-words-api`; do not use HappyNotes' client ID. The API validates ID tokens against this audience and needs outbound HTTPS access to Google's
 authentication/certificate endpoints. Production reads the client ID from the repository
 variable `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`; it is not a secret.
 
