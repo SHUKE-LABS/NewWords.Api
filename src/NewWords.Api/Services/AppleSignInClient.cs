@@ -27,9 +27,9 @@ public sealed class AppleSignInClient(
         public string? RefreshToken { get; set; }
     }
 
-    // Kept for callers/tests that construct the client with a custom HttpClient. Production uses
-    // IHttpClientFactory so revocation does not capture a singleton HttpClient handler forever.
-    public AppleSignInClient(
+    // For tests. It must not be public: with two public constructors that the container can
+    // satisfy, dependency injection fails at the first login request.
+    internal AppleSignInClient(
         HttpClient httpClient,
         IOptions<AppleSignInOptions> options,
         TimeProvider timeProvider)

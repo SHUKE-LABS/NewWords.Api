@@ -30,9 +30,9 @@ public sealed class AppleIdTokenVerifier(
 
     private sealed record CachedKeys(JsonWebKeySet Keys, DateTimeOffset FetchedAt);
 
-    // Kept for callers/tests that construct the verifier with a custom HttpClient. Production uses
-    // IHttpClientFactory so the singleton verifier does not capture a rotating handler.
-    public AppleIdTokenVerifier(
+    // For tests. It must not be public: with two public constructors that the container can
+    // satisfy, dependency injection fails at the first login request.
+    internal AppleIdTokenVerifier(
         HttpClient httpClient,
         IMemoryCache memoryCache,
         IOptions<AppleSignInOptions> options,
