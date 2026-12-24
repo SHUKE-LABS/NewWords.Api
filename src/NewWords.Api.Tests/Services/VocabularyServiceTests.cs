@@ -51,7 +51,7 @@ namespace NewWords.Api.Tests.Services
 
             // Default posture: the user owns no explanation of the word.
             _userWordRepoMock.Setup(r => r.GetListAsync(
-                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), null, true))
                 .ReturnsAsync([]);
 
             // Default lookup rate-limiter posture: allow lookups.
@@ -1238,7 +1238,7 @@ namespace NewWords.Api.Tests.Services
             if (ownsOldest)
             {
                 _userWordRepoMock.Setup(r => r.GetListAsync(
-                        It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                        It.IsAny<Expression<Func<UserWord, bool>>>(), null, true))
                     .ReturnsAsync([new UserWord { UserId = 1, WordCollectionId = 5, WordExplanationId = 100 }]);
             }
 
