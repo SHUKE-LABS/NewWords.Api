@@ -3,6 +3,7 @@ using Api.Framework.Models;
 using NewWords.Api.Constants;
 using NewWords.Api.Entities;
 using NewWords.Api.Models.DTOs.Stories;
+using NewWords.Api.Repositories;
 using NewWords.Api.Services.interfaces;
 using SqlSugar;
 using LLM;
@@ -11,6 +12,7 @@ namespace NewWords.Api.Services
 {
     public class StoryService(
         ISqlSugarClient db,
+        IUserRepository userRepository,
         ILanguageService languageService,
         IConfigurationService configurationService,
         ILogger<StoryService> logger,
@@ -54,11 +56,24 @@ namespace NewWords.Api.Services
 
         public async Task<PageData<StoryDto>> GetStorySquareAsync(int userId, int pageSize, int pageNumber)
         {
+            var user = await userRepository.GetByIdAsync(userId);
+            if (user == null || string.IsNullOrWhiteSpace(user.CurrentLearningLanguage))
+            {
+                return new PageData<StoryDto>
+                {
+                    DataList = new List<StoryDto>(),
+                    TotalCount = 0,
+                    PageIndex = pageNumber,
+                    PageSize = pageSize
+                };
+            }
+
+            var currentLearningLanguage = user.CurrentLearningLanguage;
             RefAsync<int> totalCount = 0;
             var storyDtos = await db.Queryable<Story>()
                 .LeftJoin<UserFavoriteStory>((s, ufs) => s.Id == ufs.StoryId && ufs.UserId == userId)
                 .LeftJoin<UserStoryRead>((s, ufs, usr) => s.Id == usr.StoryId && usr.UserId == userId)
-                .Where(s => s.UserId != userId)
+                .Where(s => s.UserId != userId && s.LearningLanguage == currentLearningLanguage)
                 .OrderBy(s => s.FavoriteCount, OrderByType.Desc)
                 .OrderBy(s => s.CreatedAt, OrderByType.Desc)
                 .Select((s, ufs, usr) => new StoryDto
