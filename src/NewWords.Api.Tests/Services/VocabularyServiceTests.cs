@@ -25,6 +25,7 @@ namespace NewWords.Api.Tests.Services
     {
         private readonly Mock<IRepositoryBase<WordCollection>> _wordCollectionRepoMock = new();
         private readonly Mock<IRepositoryBase<WordExplanation>> _wordExplanationRepoMock = new();
+        private readonly Mock<IRepositoryBase<WordLookupForm>> _wordLookupFormRepoMock = new();
         private readonly Mock<IUserWordRepository> _userWordRepoMock = new();
         private readonly Mock<ILanguageService> _languageServiceMock = new();
         private readonly Mock<IConfigurationService> _configServiceMock = new();
@@ -65,6 +66,7 @@ namespace NewWords.Api.Tests.Services
             _loggerMock.Object,
             _wordCollectionRepoMock.Object,
             _wordExplanationRepoMock.Object,
+            _wordLookupFormRepoMock.Object,
             _userWordRepoMock.Object,
             _entitlementServiceMock.Object,
             rateLimiter ?? _lookupRateLimiterMock.Object
@@ -282,54 +284,7 @@ namespace NewWords.Api.Tests.Services
         // ---- EnsureCanonicalWordAsync (direct calls; formerly reflection) ----
 
         [Fact]
-        public async Task EnsureCanonicalWordAsync_UpdatesWrongWordToCanonical_WhenCanonicalNotExists()
-        {
-            // Arrange
-            var wrongEntry = new WordCollection { Id = 1, WordText = "applw", DeletedAt = null };
-            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(It.IsAny<Expression<Func<WordCollection, bool>>>(), null))
-                .ReturnsAsync((Expression<Func<WordCollection, bool>> expr, string? orderBy) =>
-                {
-                    var compiled = expr.Compile();
-                    if (compiled(wrongEntry)) return wrongEntry;
-                    return null;
-                });
-            _wordCollectionRepoMock.Setup(r => r.UpdateAsync(wrongEntry)).ReturnsAsync(true);
-
-            var service = CreateService();
-
-            // Act
-            var result = await service.EnsureCanonicalWordAsync("applw", "apple");
-
-            // Assert
-            result.Should().Be(wrongEntry.Id);
-            wrongEntry.WordText.Should().Be("apple");
-            _wordCollectionRepoMock.Verify(r => r.UpdateAsync(wrongEntry), Times.Once);
-        }
-
-        [Fact]
-        public async Task EnsureCanonicalWordAsync_DeletesWrongWord_WhenCanonicalExists()
-        {
-            // Arrange
-            var wrongEntry = new WordCollection { Id = 1, WordText = "applw", DeletedAt = null };
-            var correctEntry = new WordCollection { Id = 2, WordText = "apple", DeletedAt = null };
-            _wordCollectionRepoMock.SetupSequence(r => r.GetFirstOrDefaultAsync(It.IsAny<Expression<Func<WordCollection, bool>>>(), null))
-                .ReturnsAsync(wrongEntry)
-                .ReturnsAsync(correctEntry);
-            _wordCollectionRepoMock.Setup(r => r.UpdateAsync(wrongEntry)).ReturnsAsync(true);
-
-            var service = CreateService();
-
-            // Act
-            var result = await service.EnsureCanonicalWordAsync("applw", "apple");
-
-            // Assert
-            result.Should().Be(correctEntry.Id);
-            wrongEntry.DeletedAt.Should().NotBeNull();
-            _wordCollectionRepoMock.Verify(r => r.UpdateAsync(wrongEntry), Times.Once);
-        }
-
-        [Fact]
-        public async Task EnsureCanonicalWordAsync_NoAction_WhenInputIsCanonical()
+        public async Task EnsureCanonicalWordAsync_NoAction_WhenWordExists()
         {
             // Arrange
             var correctEntry = new WordCollection { Id = 2, WordText = "apple", DeletedAt = null };
@@ -339,7 +294,7 @@ namespace NewWords.Api.Tests.Services
             var service = CreateService();
 
             // Act
-            var result = await service.EnsureCanonicalWordAsync("apple", "apple");
+            var result = await service.EnsureCanonicalWordAsync("apple");
 
             // Assert
             result.Should().Be(correctEntry.Id);
@@ -585,6 +540,7 @@ namespace NewWords.Api.Tests.Services
                 _loggerMock.Object,
                 _wordCollectionRepoMock.Object,
                 _wordExplanationRepoMock.Object,
+                _wordLookupFormRepoMock.Object,
                 _userWordRepoMock.Object,
                 _entitlementServiceMock.Object,
                 _lookupRateLimiterMock.Object);
@@ -601,19 +557,16 @@ namespace NewWords.Api.Tests.Services
         }
 
         [Fact]
-        public async Task AddUserWordAsync_AiTypoCorrection_MergesToCanonicalWord()
+        public async Task AddUserWordAsync_AiTypoCorrection_AddsCanonicalWord_AndLeavesTheInputRowUnchanged()
         {
             // Arrange: user types "applw", AI's canonical word is "apple".
             SetupLanguageNames();
             var wrongEntry = new WordCollection { Id = 1, WordText = "applw", DeletedAt = null };
-            // 1) local lookup ("applw") miss -> AI; 2) EnsureCanonical wrongEntry ("applw") hit;
-            // 3) EnsureCanonical correctEntry ("apple") miss -> update-typo branch.
-            _wordCollectionRepoMock.SetupSequence(r => r.GetFirstOrDefaultAsync(
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
                     It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
-                .ReturnsAsync((WordCollection?)null)
-                .ReturnsAsync(wrongEntry)
-                .ReturnsAsync((WordCollection?)null);
-            _wordCollectionRepoMock.Setup(r => r.UpdateAsync(It.IsAny<WordCollection>())).ReturnsAsync(true);
+                .ReturnsAsync((Expression<Func<WordCollection, bool>> expr, string? _) =>
+                    expr.Compile()(wrongEntry) ? wrongEntry : null);
+            _wordCollectionRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>())).ReturnsAsync(2L);
             _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
                     It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
                 .ReturnsAsync((WordExplanation?)null);
@@ -631,11 +584,12 @@ namespace NewWords.Api.Tests.Services
             // Act
             var result = await service.AddUserWordAsync(1, "applw", "en", "zh");
 
-            // Assert: typo entry merged to canonical, explanation persisted under canonical word.
-            wrongEntry.WordText.Should().Be("apple");
-            _wordCollectionRepoMock.Verify(r => r.UpdateAsync(wrongEntry), Times.Once);
-            _wordCollectionRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()), Times.Never);
-            result.WordCollectionId.Should().Be(1);
+            // Assert: the canonical word gets its own row and the explanation.
+            wrongEntry.WordText.Should().Be("applw");
+            wrongEntry.DeletedAt.Should().BeNull();
+            _wordCollectionRepoMock.Verify(r => r.UpdateAsync(It.IsAny<WordCollection>()), Times.Never);
+            _wordCollectionRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.Is<WordCollection>(w => w.WordText == "apple")), Times.Once);
+            result.WordCollectionId.Should().Be(2);
             result.WordText.Should().Be("apple");
         }
 
@@ -874,10 +828,9 @@ namespace NewWords.Api.Tests.Services
             // (duplicate key). _AddWordCollection must re-query and return the existing id.
             SetupLanguageNames();
             var existing = new WordCollection { Id = 99, WordText = "apple", DeletedAt = null };
-            // 1) local lookup miss; 2) wrongEntry miss; 3) correctEntry miss; 4) requery hit.
+            // 1) local lookup miss; 2) headword miss; 3) requery hit.
             _wordCollectionRepoMock.SetupSequence(r => r.GetFirstOrDefaultAsync(
                     It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
-                .ReturnsAsync((WordCollection?)null)
                 .ReturnsAsync((WordCollection?)null)
                 .ReturnsAsync((WordCollection?)null)
                 .ReturnsAsync(existing);
@@ -903,6 +856,36 @@ namespace NewWords.Api.Tests.Services
             // Assert: explanation is attached to the pre-existing collection id from the re-query.
             result.WordCollectionId.Should().Be(99);
             _wordCollectionRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task LookupWordAsync_LosesInsertRace_RetriesInANewTransaction_WithoutASecondAiCall()
+        {
+            // MySQL's repeatable-read snapshot hides the winner's row from the losing transaction:
+            // the re-query after the duplicate key misses, and only a new transaction sees the row.
+            SetupLanguageNames();
+            var transactions = 0;
+            _tenantMock.Setup(t => t.BeginTranAsync()).Callback(() => transactions++).Returns(Task.CompletedTask);
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(() => transactions < 2 ? null : new WordCollection { Id = 99, WordText = "apple" });
+            _wordCollectionRepoMock.Setup(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()))
+                .ThrowsAsync(new Exception("Duplicate entry 'apple' for key 'UQ_WordCollection_WordText'"));
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(() => transactions < 2
+                    ? null
+                    : new WordExplanation { Id = 100, WordCollectionId = 99, WordText = "apple", MarkdownExplanation = "**apple**" });
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationWithFallbackAsync("applw", "Chinese", "English"))
+                .ReturnsAsync(new ExplanationResult { IsSuccess = true, Markdown = "**apple**", ModelName = "prov:model" });
+
+            var result = await CreateService().LookupWordAsync(1, "applw", "en", "zh");
+
+            result.Explanation.Id.Should().Be(100);
+            transactions.Should().Be(2);
+            _tenantMock.Verify(t => t.RollbackTranAsync(), Times.Once);
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationWithFallbackAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Once);
         }
 
         [Fact]

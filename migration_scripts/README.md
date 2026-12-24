@@ -164,6 +164,14 @@ whose owner no longer exists remain nullable. New stories persist the owner's na
 for generated glosses. The column guard and repeatable backfill make the migration idempotent and it
 is applied before the service restart.
 
+### 19: Word Lookup Forms
+This migration creates `WordLookupForm`, which maps a looked-up form that the model corrected
+(`applw`) to its canonical `WordCollection` row, per learning and explanation language. The unique
+index on the form and both languages keeps one mapping when two first lookups race. `Form` uses the
+`utf8mb4_bin` collation, so forms that differ only by accent stay separate. Rows are written as users
+look words up; there is no backfill. The migration is idempotent and is applied before the service
+restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis
