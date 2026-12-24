@@ -114,7 +114,8 @@ variable `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`; it is not a secret.
 
 `DELETE /account/delete` uses the current JWT session. Password accounts send
 `{"password":"<account password>"}`; Google- or Apple-only accounts may send an empty body.
-Legacy `idToken` fields are ignored and do not satisfy the password requirement.
+Legacy `idToken` fields are ignored and do not satisfy the password requirement. After deletion, the
+account's tokens get HTTP 401 on every device.
 
 To start the isolated local MySQL fallback explicitly, run `docker compose up -d db` and use a
 separate local configuration. The shared example does not connect to that container.

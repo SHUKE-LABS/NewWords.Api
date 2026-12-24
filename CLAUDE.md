@@ -17,7 +17,7 @@ This is a .NET 8 Web API solution with a clean architecture pattern:
 
 ### Key Components
 - **Entity Framework**: Uses SqlSugar ORM for database operations with MySQL
-- **Authentication**: JWT Bearer token authentication
+- **Authentication**: JWT Bearer token authentication; each token's user must still exist, otherwise `[Authorize]` endpoints return 401 (`JwtAuthenticationExtensions`)
 - **LLM Integration**: Multi-provider AI service using OpenAI first and OpenRouter fallback for explanations, stories, and language detection
 - **Language Support**: 25+ supported languages for vocabulary learning
 - **Repository Pattern**: Generic repository base classes for data access
