@@ -39,8 +39,8 @@ namespace NewWords.Api.Services
                AND MAX(CASE WHEN we.ProviderModelName = @model THEN 1 ELSE 0 END) = 0
             """;
 
-        // The newest explanation of each pair that failed; these pairs wait for the next restart.
-        private readonly HashSet<long> _skippedExplanationIds = [];
+        // Pairs that failed; they wait for the next restart.
+        private readonly HashSet<(long WordCollectionId, string LearningLanguage, string ExplanationLanguage)> _skippedPairs = [];
         private DateTimeOffset _pausedUntil = DateTimeOffset.MinValue;
         private DateTimeOffset _nextReportAt = DateTimeOffset.MinValue;
         private DateTime _failureDay;
@@ -194,7 +194,7 @@ namespace NewWords.Api.Services
                 }
             }
 
-            _skippedExplanationIds.Add(old.Id);
+            _skippedPairs.Add(PairOf(old));
             _failedToday++;
             logger.LogWarning(
                 "Explanation rewrite failed for '{WordText}' ({LearningLanguage} to {ExplanationLanguage}); skipped until the next restart: {ErrorMessage}",
@@ -239,9 +239,10 @@ namespace NewWords.Api.Services
         /// </summary>
         private async Task<List<WordExplanation>> GetNextBatchAsync(long cutoff, string model, int size)
         {
-            var ids = await db.Ado.SqlQueryAsync<long>(
+            var pairs = await db.Ado.SqlQueryAsync<WordExplanation>(
                 $"""
-                SELECT MAX(we.Id) AS Id {PendingPairsSql}
+                SELECT MAX(we.Id) AS Id, we.WordCollectionId, we.LearningLanguage, we.ExplanationLanguage
+                {PendingPairsSql}
                 ORDER BY MAX(CASE WHEN uw.WordExplanationId IS NULL THEN 0 ELSE 1 END) DESC,
                          MAX(wc.QueryCount) DESC,
                          MAX(we.Id)
@@ -249,12 +250,19 @@ namespace NewWords.Api.Services
                 """,
                 new SugarParameter("@cutoff", cutoff),
                 new SugarParameter("@model", model),
-                new SugarParameter("@limit", size + _skippedExplanationIds.Count));
-            var nextIds = ids.Where(id => !_skippedExplanationIds.Contains(id)).Take(size).ToList();
+                new SugarParameter("@limit", size + _skippedPairs.Count));
+            var nextIds = pairs.Where(pair => !_skippedPairs.Contains(PairOf(pair))).Take(size).Select(pair => pair.Id).ToList();
+            if (nextIds.Count == 0)
+            {
+                return [];
+            }
 
-            return nextIds.Count == 0
-                ? []
-                : await db.Queryable<WordExplanation>().Where(we => nextIds.Contains(we.Id)).ToListAsync();
+            // The database returns these rows in any order; restore the priority order.
+            var rows = await db.Queryable<WordExplanation>().Where(we => nextIds.Contains(we.Id)).ToListAsync();
+            return rows.OrderBy(row => nextIds.IndexOf(row.Id)).ToList();
         }
+
+        private static (long, string, string) PairOf(WordExplanation explanation) =>
+            (explanation.WordCollectionId, explanation.LearningLanguage, explanation.ExplanationLanguage);
     }
 }

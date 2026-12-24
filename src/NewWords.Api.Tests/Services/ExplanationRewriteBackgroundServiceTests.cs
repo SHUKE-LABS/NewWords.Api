@@ -147,9 +147,12 @@ public sealed class ExplanationRewriteBackgroundServiceTests : IDisposable
         _calls.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ListedWordsComeFirst_ThenTheMostQueried()
+    [Theory]
+    [InlineData("1")]
+    [InlineData("10")]
+    public async Task ListedWordsComeFirst_ThenTheMostQueried(string maxParallel)
     {
+        _configuration["ExplanationRewrite:MaxParallel"] = maxParallel;
         AddPair(1, "rare", Old, queryCount: 1);
         AddPair(2, "popular", Old, queryCount: 50);
         AddUserWord(1, AddPair(3, "listed-rare", Old, queryCount: 2));
@@ -206,6 +209,24 @@ public sealed class ExplanationRewriteBackgroundServiceTests : IDisposable
 
         await RunUntilIdleAsync(CreateService());
         _calls.Should().Equal("bad", "throws", "good", "bad", "throws");
+    }
+
+    [Fact]
+    public async Task SkippedPair_StaysSkipped_WhenItGetsAnotherRow()
+    {
+        // With a cut-off in the future, a row from another model leaves the pair eligible.
+        _configuration["ExplanationRewrite:CutoffUtc"] = "2027-01-01T00:00:00Z";
+        AddPair(1, "bad", Old);
+        AddExplanation(1, "bad", Old, "weak:model", learningLanguage: "de");
+        _answer = _ => Task.FromResult(new ExplanationResult { ErrorMessage = "invalid" });
+        var service = CreateService();
+        await RunUntilIdleAsync(service);
+        _calls.Should().HaveCount(2, "each language pair is tried once");
+
+        AddExplanation(1, "bad", Now.ToUnixTimeSeconds(), "another:model");
+        await RunUntilIdleAsync(service);
+
+        _calls.Should().HaveCount(2);
     }
 
     [Fact]
