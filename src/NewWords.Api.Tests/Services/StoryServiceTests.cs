@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Text;
 using Api.Framework;
 using FluentAssertions;
@@ -171,42 +172,6 @@ public class StoryServiceTests
     }
 
     [Fact]
-    public async Task GenerateStoryForUserAsync_PersistsUsersNativeLanguage()
-    {
-        using SqlSugarClient db = CreateDatabase();
-        InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
-
-        Mock<ILanguageService> languageService = CreateStoryLanguageService();
-        Mock<IConfigurationService> configurationService = CreateStoryConfigurationService();
-        Mock<IRepositoryBase<Story>> storyRepository = new();
-        Story? insertedStory = null;
-        storyRepository
-            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
-            .Callback<Story>(story => insertedStory = story)
-            .ReturnsAsync(101L);
-        Mock<IRepositoryBase<StoryWord>> storyWordRepository = new();
-        storyWordRepository
-            .Setup(repository => repository.InsertAsync(It.IsAny<StoryWord>()))
-            .ReturnsAsync(true);
-
-        StoryService service = CreateGenerationService(
-            db,
-            languageService.Object,
-            configurationService.Object,
-            storyRepository.Object,
-            storyWordRepository.Object);
-
-        Story? result = await service.GenerateStoryForUserAsync(CurrentUserId);
-
-        result.Should().NotBeNull();
-        insertedStory.Should().NotBeNull();
-        insertedStory!.NativeLanguage.Should().Be("zh-CN");
-        insertedStory.ProviderModelName.Should().Be("gpt-6-luna");
-        result!.NativeLanguage.Should().Be("zh-CN");
-        result.ProviderModelName.Should().Be("gpt-6-luna");
-    }
-
-    [Fact]
     public async Task GenerateStoryWithWordsAsync_PersistsUsersNativeLanguage()
     {
         using SqlSugarClient db = CreateDatabase();
@@ -235,7 +200,303 @@ public class StoryServiceTests
         result.Should().ContainSingle();
         insertedStory.Should().NotBeNull();
         insertedStory!.NativeLanguage.Should().Be("ja");
+        insertedStory.ProviderModelName.Should().Be("gpt-6-luna");
         result.Single().NativeLanguage.Should().Be("ja");
+        result.Single().ProviderModelName.Should().Be("gpt-6-luna");
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_ReusesMostFavoritedNewestUnseenStory()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
+
+        Mock<ILanguageService> languageService = CreateStoryLanguageService();
+        Mock<IConfigurationService> configurationService = CreateConfiguredStoryConfigurationService();
+        Mock<IRepositoryBase<Story>> storyRepository = new();
+        Story? insertedStory = null;
+        storyRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
+            .Callback<Story>(story => insertedStory = story)
+            .ReturnsAsync(103L);
+        SetupStoryLookup(
+            storyRepository,
+            new Story
+            {
+                Id = 10,
+                UserId = 8,
+                Content = "older-favorite",
+                StoryWords = "hola",
+                LearningLanguage = "es",
+                NativeLanguage = "zh-CN",
+                ProviderModelName = "gpt-6-luna",
+                FavoriteCount = 5,
+                CreatedAt = 100
+            },
+            new Story
+            {
+                Id = 11,
+                UserId = 9,
+                Content = "newer-favorite",
+                StoryWords = "hola",
+                LearningLanguage = "es",
+                NativeLanguage = "zh-CN",
+                ProviderModelName = "gpt-6-luna",
+                FavoriteCount = 5,
+                CreatedAt = 200
+            },
+            new Story
+            {
+                Id = 12,
+                UserId = 10,
+                Content = "most-favorited",
+                StoryWords = "hola",
+                LearningLanguage = "es",
+                NativeLanguage = "zh-CN",
+                ProviderModelName = "gpt-6-luna",
+                FavoriteCount = 6,
+                CreatedAt = 50
+            });
+
+        StoryService service = CreateGenerationService(
+            db,
+            languageService.Object,
+            configurationService.Object,
+            storyRepository.Object);
+
+        List<Story> result = await service.GenerateStoryWithWordsAsync(
+            CurrentUserId,
+            new List<string> { " hola ", "hola" },
+            "es");
+
+        result.Should().ContainSingle();
+        insertedStory.Should().NotBeNull();
+        insertedStory!.Id.Should().Be(103L);
+        insertedStory.UserId.Should().Be(CurrentUserId);
+        insertedStory.Content.Should().Be("most-favorited");
+        insertedStory.StoryWords.Should().Be("hola");
+        insertedStory.LearningLanguage.Should().Be("es");
+        insertedStory.NativeLanguage.Should().Be("zh-CN");
+        insertedStory.ProviderModelName.Should().Be("gpt-6-luna");
+        insertedStory.FavoriteCount.Should().Be(0);
+        insertedStory.FirstReadAt.Should().BeNull();
+        languageService.Verify(
+            service => service.GetStoryWithFallbackAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_ReusesRecentStoryAndPersistsStoryWordRelationships()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
+
+        Mock<ILanguageService> languageService = CreateStoryLanguageService();
+        Mock<IConfigurationService> configurationService = CreateConfiguredStoryConfigurationService();
+        Mock<IRepositoryBase<Story>> storyRepository = new();
+        Story? insertedStory = null;
+        storyRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
+            .Callback<Story>(story => insertedStory = story)
+            .ReturnsAsync(104L);
+        SetupStoryLookup(
+            storyRepository,
+            new Story
+            {
+                Id = 20,
+                UserId = 8,
+                Content = "recent-source",
+                StoryWords = "hola",
+                LearningLanguage = "es",
+                NativeLanguage = "zh-CN",
+                ProviderModelName = "gpt-6-luna",
+                FavoriteCount = 1,
+                CreatedAt = 100
+            });
+        Mock<IRepositoryBase<StoryWord>> storyWordRepository = new();
+        List<StoryWord> insertedStoryWords = new();
+        storyWordRepository
+            .Setup(repository => repository.InsertAsync(It.IsAny<StoryWord>()))
+            .Callback<StoryWord>(storyWord => insertedStoryWords.Add(storyWord))
+            .ReturnsAsync(true);
+
+        StoryService service = CreateGenerationService(
+            db,
+            languageService.Object,
+            configurationService.Object,
+            storyRepository.Object,
+            storyWordRepository.Object);
+
+        List<Story> result = await service.GenerateStoryWithWordsAsync(CurrentUserId, null, "es");
+
+        result.Should().ContainSingle();
+        insertedStory.Should().NotBeNull();
+        insertedStory!.Content.Should().Be("recent-source");
+        insertedStory.StoryWords.Should().Be("hola");
+        insertedStoryWords.Should().ContainSingle();
+        insertedStoryWords.Single().StoryId.Should().Be(104L);
+        insertedStoryWords.Single().WordCollectionId.Should().Be(1L);
+        languageService.Verify(
+            service => service.GetStoryWithFallbackAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_WhenRequesterOwnsCandidateContent_CallsModel()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
+
+        Mock<ILanguageService> languageService = CreateStoryLanguageService();
+        Mock<IConfigurationService> configurationService = CreateConfiguredStoryConfigurationService();
+        Mock<IRepositoryBase<Story>> storyRepository = new();
+        Story? insertedStory = null;
+        storyRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
+            .Callback<Story>(story => insertedStory = story)
+            .ReturnsAsync(105L);
+        SetupStoryLookup(
+            storyRepository,
+            new Story
+            {
+                Id = 30,
+                UserId = 8,
+                Content = "already-owned-content",
+                StoryWords = "hola",
+                LearningLanguage = "es",
+                NativeLanguage = "zh-CN",
+                ProviderModelName = "gpt-6-luna",
+                FavoriteCount = 100,
+                CreatedAt = 100
+            },
+            new Story
+            {
+                Id = 31,
+                UserId = CurrentUserId,
+                Content = "already-owned-content",
+                StoryWords = "hola",
+                LearningLanguage = "es",
+                NativeLanguage = "zh-CN",
+                ProviderModelName = "gpt-6-luna",
+                FavoriteCount = 0,
+                CreatedAt = 200
+            });
+
+        StoryService service = CreateGenerationService(
+            db,
+            languageService.Object,
+            configurationService.Object,
+            storyRepository.Object);
+
+        List<Story> result = await service.GenerateStoryWithWordsAsync(
+            CurrentUserId,
+            new List<string> { "hola" },
+            "es");
+
+        result.Should().ContainSingle();
+        insertedStory.Should().NotBeNull();
+        insertedStory!.Content.Should().Be("Generated story");
+        languageService.Verify(
+            service => service.GetStoryWithFallbackAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_DoesNotReuseAnyDifferentStoryKey()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStoryGenerationUserAndWord(db, "en", "Polish");
+
+        Mock<ILanguageService> languageService = CreateStoryLanguageService();
+        Mock<IConfigurationService> configurationService = CreateConfiguredStoryConfigurationService();
+        Mock<IRepositoryBase<Story>> storyRepository = new();
+        Story? insertedStory = null;
+        storyRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
+            .Callback<Story>(story => insertedStory = story)
+            .ReturnsAsync(106L);
+        SetupStoryLookup(
+            storyRepository,
+            new Story
+            {
+                Id = 40,
+                UserId = 8,
+                Content = "different-learning-language",
+                StoryWords = "año",
+                LearningLanguage = "polish",
+                NativeLanguage = "en",
+                ProviderModelName = "gpt-6-luna"
+            },
+            new Story
+            {
+                Id = 41,
+                UserId = 9,
+                Content = "different-native-language",
+                StoryWords = "año",
+                LearningLanguage = "Polish",
+                NativeLanguage = "EN",
+                ProviderModelName = "gpt-6-luna"
+            },
+            new Story
+            {
+                Id = 42,
+                UserId = 10,
+                Content = "different-model",
+                StoryWords = "año",
+                LearningLanguage = "Polish",
+                NativeLanguage = "en",
+                ProviderModelName = "gpt-5-luna"
+            },
+            new Story
+            {
+                Id = 43,
+                UserId = 11,
+                Content = "different-word",
+                StoryWords = "ano",
+                LearningLanguage = "Polish",
+                NativeLanguage = "en",
+                ProviderModelName = "gpt-6-luna"
+            },
+            new Story
+            {
+                Id = 44,
+                UserId = 12,
+                Content = "null-native-language",
+                StoryWords = "año",
+                LearningLanguage = "Polish",
+                NativeLanguage = null,
+                ProviderModelName = "gpt-6-luna"
+            });
+
+        StoryService service = CreateGenerationService(
+            db,
+            languageService.Object,
+            configurationService.Object,
+            storyRepository.Object);
+
+        List<Story> result = await service.GenerateStoryWithWordsAsync(
+            CurrentUserId,
+            new List<string> { "año" },
+            "Polish");
+
+        result.Should().ContainSingle();
+        insertedStory.Should().NotBeNull();
+        insertedStory!.Content.Should().Be("Generated story");
+        languageService.Verify(
+            service => service.GetStoryWithFallbackAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()),
+            Times.Once);
     }
 
     [Fact]
@@ -325,6 +586,28 @@ public class StoryServiceTests
                 _ => code
             });
         return configurationService;
+    }
+
+    private static Mock<IConfigurationService> CreateConfiguredStoryConfigurationService(
+        string modelName = "gpt-6-luna")
+    {
+        Mock<IConfigurationService> configurationService = CreateStoryConfigurationService();
+        configurationService
+            .SetupGet(service => service.Agents)
+            .Returns(new List<Agent> { new() { ModelName = modelName } });
+        return configurationService;
+    }
+
+    private static void SetupStoryLookup(
+        Mock<IRepositoryBase<Story>> storyRepository,
+        params Story[] stories)
+    {
+        storyRepository
+            .Setup(repository => repository.GetListAsync(
+                It.IsAny<Expression<Func<Story, bool>>>(),
+                null,
+                true))
+            .ReturnsAsync(stories.ToList());
     }
 
     private static Mock<IUserRepository> CreateUserRepository(string currentLearningLanguage, string nativeLanguage = "en")

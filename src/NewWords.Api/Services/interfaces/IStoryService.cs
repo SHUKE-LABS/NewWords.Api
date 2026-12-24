@@ -34,15 +34,9 @@ namespace NewWords.Api.Services.interfaces
         Task<bool> ToggleFavoriteAsync(int userId, long storyId);
 
         /// <summary>
-        /// Generates a new story for a user based on their recent vocabulary.
-        /// Returns null if user doesn't have enough recent words.
-        /// </summary>
-        Task<Story?> GenerateStoryForUserAsync(int userId);
-
-        /// <summary>
         /// Generates one or more stories for a user with custom word list or recent vocabulary.
         /// Uses batch generation to create multiple stories if there are many words.
-        /// Includes duplicate prevention logic.
+        /// Reuses unseen matching stories before falling back to model generation.
         /// </summary>
         /// <param name="userId">User ID</param>
         /// <param name="customWords">Optional custom word list. If null, uses recent vocabulary.</param>

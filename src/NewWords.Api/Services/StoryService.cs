@@ -240,63 +240,6 @@ namespace NewWords.Api.Services
             }
         }
 
-        public async Task<Story?> GenerateStoryForUserAsync(int userId)
-        {
-            try
-            {
-                // Get user's recent vocabulary words
-                var recentWords = await GetUserRecentWordsAsync(userId);
-                if (recentWords.Count < StoryConstants.MinWordsForStory)
-                {
-                    logger.LogInformation($"User {userId} doesn't have enough recent words for story generation. Found: {recentWords.Count}");
-                    return null;
-                }
-
-                // Get user's learning language
-                var user = await db.Queryable<User>().FirstAsync(u => u.Id == userId);
-                if (user == null)
-                {
-                    logger.LogWarning($"User not found - UserId: {userId}");
-                    return null;
-                }
-
-                // Generate story using AI
-                var (storyContent, modelName) = await GenerateStoryContentAsync(recentWords, user.CurrentLearningLanguage, user.NativeLanguage);
-                if (string.IsNullOrWhiteSpace(storyContent))
-                {
-                    logger.LogError($"Failed to generate story content for user {userId}");
-                    return null;
-                }
-
-                // Create story entity
-                var story = new Story
-                {
-                    UserId = userId,
-                    Content = storyContent,
-                    StoryWords = string.Join(", ", recentWords.Select(w => w.WordText)),
-                    LearningLanguage = user.CurrentLearningLanguage,
-                    NativeLanguage = user.NativeLanguage,
-                    ProviderModelName = modelName,
-                    CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-                };
-
-                // Save story
-                var storyId = await storyRepository.InsertReturnIdentityAsync(story);
-                story.Id = storyId;
-
-                // Save story-word relationships
-                await SaveStoryWordsAsync(storyId, recentWords);
-
-                logger.LogInformation($"Story generated successfully for user {userId}, StoryId: {storyId}");
-                return story;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, $"Error generating story for user {userId}");
-                return null;
-            }
-        }
-
         public async Task<List<Story>> GenerateStoryWithWordsAsync(int userId, List<string>? customWords = null, string? learningLanguage = null)
         {
             try
@@ -368,16 +311,13 @@ namespace NewWords.Api.Services
                     logger.LogInformation($"Starting manual generation with recent words for user {userId} at timestamp {generationStartTime}");
                 }
 
-                // Use core batch generation method
-                // Skip duplicate check for custom words, but keep it for recent words
-                var skipDuplicateCheck = !usingRecentWords; // true for custom words, false for recent words
+                // Use core batch generation method.
                 var generatedStories = await GenerateStoriesFromWordBatchesAsync(
                     userId,
                     wordsForStory,
                     targetLanguage,
                     user.NativeLanguage,
-                    wordCollections,
-                    skipDuplicateCheck);
+                    wordCollections);
 
                 logger.LogInformation($"Manual story generation completed for user {userId}: {generatedStories.Count} stories generated (using {(usingRecentWords ? "recent words" : "custom words")})");
                 return generatedStories;
@@ -418,8 +358,7 @@ namespace NewWords.Api.Services
 
                 logger.LogInformation($"Starting automatic generation of {newWords.Count} words for user {userId} at timestamp {generationStartTime}");
 
-                // Use core batch generation method
-                // For automatic generation, always enable duplicate checking (default skipDuplicateCheck = false)
+                // Use core batch generation method.
                 var wordsForStory = newWords.Select(w => w.WordText).ToList();
                 var generatedStories = await GenerateStoriesFromWordBatchesAsync(
                     userId,
@@ -510,15 +449,13 @@ namespace NewWords.Api.Services
         /// <param name="words">List of words to generate stories from</param>
         /// <param name="learningLanguage">Target language for the stories</param>
         /// <param name="wordCollections">Optional word collections for StoryWords relationships</param>
-        /// <param name="skipDuplicateCheck">Whether to skip duplicate checking (true for custom words, false for recent words)</param>
         /// <returns>List of generated stories</returns>
         private async Task<List<Story>> GenerateStoriesFromWordBatchesAsync(
             int userId,
             List<string> words,
             string learningLanguage,
             string nativeLanguage,
-            List<WordCollection>? wordCollections = null,
-            bool skipDuplicateCheck = false)
+            List<WordCollection>? wordCollections = null)
         {
             var generatedStories = new List<Story>();
 
@@ -532,20 +469,56 @@ namespace NewWords.Api.Services
 
             logger.LogInformation($"Generating {wordBatches.Count} stories for user {userId} with {words.Count} words");
 
-            foreach (var wordBatch in wordBatches)
+            foreach (var rawWordBatch in wordBatches)
             {
                 try
                 {
-                    // Check for duplicate stories with same word list (skip for custom words)
-                    var wordListString = string.Join(", ", wordBatch.OrderBy(w => w));
-                    if (!skipDuplicateCheck)
+                    var wordBatch = NormalizeWordBatch(rawWordBatch);
+                    if (wordBatch.Count == 0)
                     {
-                        var isDuplicate = await CheckForDuplicateStoryAsync(userId, wordListString);
-                        if (isDuplicate)
+                        logger.LogInformation("Skipping empty story batch for user {UserId}", userId);
+                        continue;
+                    }
+
+                    var wordListString = string.Join(", ", wordBatch);
+                    var reusableStory = await FindReusableStoryAsync(
+                        userId,
+                        learningLanguage,
+                        nativeLanguage,
+                        wordListString);
+
+                    if (reusableStory != null)
+                    {
+                        var reusedStory = new Story
                         {
-                            logger.LogInformation($"Skipping duplicate story for user {userId} with words: {wordListString}");
-                            continue;
+                            UserId = userId,
+                            Content = reusableStory.Content,
+                            StoryWords = wordListString,
+                            LearningLanguage = learningLanguage,
+                            NativeLanguage = nativeLanguage,
+                            FavoriteCount = 0,
+                            ProviderModelName = reusableStory.ProviderModelName,
+                            CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                        };
+
+                        var reusedStoryId = await storyRepository.InsertReturnIdentityAsync(reusedStory);
+                        reusedStory.Id = reusedStoryId;
+
+                        if (wordCollections != null)
+                        {
+                            var relatedWordCollections = wordCollections
+                                .Where(w => wordBatch.Contains(w.WordText.Trim(), StringComparer.Ordinal))
+                                .ToList();
+                            await SaveStoryWordsAsync(reusedStoryId, relatedWordCollections);
                         }
+
+                        generatedStories.Add(reusedStory);
+                        logger.LogInformation(
+                            "Story batch reused for user {UserId}; SourceStoryId: {SourceStoryId}; Words: {WordList}",
+                            userId,
+                            reusableStory.Id,
+                            wordListString);
+                        continue;
                     }
 
                     // Generate story for this batch
@@ -575,18 +548,29 @@ namespace NewWords.Api.Services
                     // Save story-word relationships if word collections are provided
                     if (wordCollections != null)
                     {
-                        var relatedWordCollections = wordCollections.Where(w => wordBatch.Contains(w.WordText)).ToList();
+                        var relatedWordCollections = wordCollections
+                            .Where(w => wordBatch.Contains(w.WordText.Trim(), StringComparer.Ordinal))
+                            .ToList();
                         await SaveStoryWordsAsync(storyId, relatedWordCollections);
                     }
 
                     generatedStories.Add(story);
+                    logger.LogInformation(
+                        "Story batch generated for user {UserId}; StoryId: {StoryId}; Words: {WordList}",
+                        userId,
+                        storyId,
+                        wordListString);
 
-                    // Add delay to respect API rate limits
+                    // Add delay between model calls to respect API rate limits.
                     await Task.Delay(1000);
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, $"Failed to generate story for user {userId} with batch: {string.Join(", ", wordBatch)}");
+                    logger.LogError(
+                        ex,
+                        "Failed to generate story for user {UserId} with batch: {WordList}",
+                        userId,
+                        string.Join(", ", rawWordBatch));
                 }
             }
 
@@ -605,45 +589,6 @@ namespace NewWords.Api.Services
             }
 
             return batches;
-        }
-
-        private async Task<(string content, string? modelName)> GenerateStoryContentAsync(List<WordCollection> words, string learningLanguage, string nativeLanguage)
-        {
-            try
-            {
-                var wordList = string.Join(", ", words.Select(w => w.WordText));
-                var languageName = configurationService.GetLanguageName(learningLanguage) ?? "English";
-                var nativeLanguageName = configurationService.GetLanguageName(nativeLanguage) ?? "Chinese";
-
-                // Use the dedicated story generation method with native language
-                var result = await languageService.GetStoryWithFallbackAsync(wordList, languageName, nativeLanguageName);
-
-                if (result.IsSuccess && !string.IsNullOrWhiteSpace(result.Content))
-                {
-                    return (result.Content, result.ModelName);
-                }
-
-                logger.LogError($"AI story generation failed: {result.ErrorMessage}");
-                return (string.Empty, null);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error in AI story generation");
-                return (string.Empty, null);
-            }
-        }
-
-        private async Task<bool> CheckForDuplicateStoryAsync(int userId, string wordListString)
-        {
-            // Check if user has a recent story with the exact same word list
-            var duplicateCheckTime = DateTimeOffset.UtcNow.AddHours(-StoryConstants.DuplicateCheckHours).ToUnixTimeSeconds();
-
-            var existingStory = await storyRepository.GetFirstOrDefaultAsync(s =>
-                s.UserId == userId &&
-                s.StoryWords == wordListString &&
-                s.CreatedAt > duplicateCheckTime);
-
-            return existingStory != null;
         }
 
         private async Task<(string content, string? modelName)> GenerateStoryContentWithWordsAsync(int userId, List<string> words, string learningLanguage)
@@ -680,6 +625,90 @@ namespace NewWords.Api.Services
             }
         }
 
+        private async Task<Story?> FindReusableStoryAsync(
+            int userId,
+            string learningLanguage,
+            string nativeLanguage,
+            string wordListString)
+        {
+            var modelName = configurationService.Agents?.FirstOrDefault()?.ModelName;
+            if (string.IsNullOrWhiteSpace(nativeLanguage) || string.IsNullOrWhiteSpace(modelName))
+            {
+                return null;
+            }
+
+            var candidates = await storyRepository.GetListAsync(story =>
+                story.UserId != userId &&
+                story.LearningLanguage == learningLanguage &&
+                story.NativeLanguage == nativeLanguage &&
+                story.ProviderModelName == modelName &&
+                story.StoryWords == wordListString);
+
+            var matchingCandidates = candidates
+                .Where(story => story.UserId != userId &&
+                                HasExactReuseKey(story, learningLanguage, nativeLanguage, modelName, wordListString))
+                .ToList();
+            if (matchingCandidates.Count == 0)
+            {
+                return null;
+            }
+
+            var ownedStories = await storyRepository.GetListAsync(story =>
+                story.UserId == userId &&
+                story.LearningLanguage == learningLanguage &&
+                story.NativeLanguage == nativeLanguage &&
+                story.StoryWords == wordListString);
+            var ownedContent = ownedStories
+                .Where(story => story.UserId == userId &&
+                                HasExactLanguageAndWords(story, learningLanguage, nativeLanguage, wordListString))
+                .Select(story => story.Content)
+                .ToHashSet(StringComparer.Ordinal);
+
+            return matchingCandidates
+                .Where(story => !ownedContent.Contains(story.Content))
+                .OrderByDescending(story => story.FavoriteCount)
+                .ThenByDescending(story => story.CreatedAt)
+                .ThenByDescending(story => story.Id)
+                .FirstOrDefault();
+        }
+
+        private static bool HasExactReuseKey(
+            Story story,
+            string learningLanguage,
+            string nativeLanguage,
+            string modelName,
+            string wordListString)
+        {
+            return story.NativeLanguage != null &&
+                   HasExactLanguageAndWords(story, learningLanguage, nativeLanguage, wordListString) &&
+                   string.Equals(story.ProviderModelName, modelName, StringComparison.Ordinal);
+        }
+
+        private static bool HasExactLanguageAndWords(
+            Story story,
+            string learningLanguage,
+            string nativeLanguage,
+            string wordListString)
+        {
+            return string.Equals(story.LearningLanguage, learningLanguage, StringComparison.Ordinal) &&
+                   string.Equals(story.NativeLanguage, nativeLanguage, StringComparison.Ordinal) &&
+                   string.Equals(NormalizeStoryWords(story.StoryWords), wordListString, StringComparison.Ordinal);
+        }
+
+        private static List<string> NormalizeWordBatch(IEnumerable<string> words)
+        {
+            return words
+                .Select(word => word.Trim())
+                .Where(word => word.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(word => word, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        private static string NormalizeStoryWords(string storyWords)
+        {
+            return string.Join(", ", NormalizeWordBatch(storyWords.Split(',')));
+        }
 
         private async Task SaveStoryWordsAsync(long storyId, List<WordCollection> words)
         {
