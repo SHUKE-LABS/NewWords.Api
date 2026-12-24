@@ -492,7 +492,9 @@ namespace NewWords.Api.Services
             if (!unusedAgents.Any())
             {
                 logger.LogWarning($"All available models have been used for word '{currentExplanation.WordText}'");
-                throw new InvalidOperationException("All available models have been used for this word");
+                throw new BusinessException(
+                    "Every available model has already explained this word.",
+                    VocabularyConstants.ExplanationModelsExhaustedErrorCode);
             }
 
             // 5. Get language names for AI prompt
@@ -550,7 +552,7 @@ namespace NewWords.Api.Services
             if (newExplanation == null)
             {
                 logger.LogError($"Failed to refresh explanation for '{currentExplanation.WordText}' with any of the {unusedAgents.Count} unused agents.");
-                throw new InvalidOperationException("Failed to refresh explanation with any available unused agent.");
+                throw new BusinessException("Could not write a new explanation right now. Please try again.");
             }
 
             // 7. Store the new explanation

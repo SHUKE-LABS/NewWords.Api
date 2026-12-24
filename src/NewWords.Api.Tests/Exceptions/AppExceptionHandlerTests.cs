@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using NewWords.Api.Constants;
 using NewWords.Api.Exceptions;
 using NewWords.Api.Helpers;
 using EventId = NewWords.Api.Enums.EventId;
@@ -41,6 +42,22 @@ namespace NewWords.Api.Tests.Exceptions
             handled.Should().BeTrue();
             body.GetProperty("successful").GetBoolean().Should().BeFalse();
             body.GetProperty("message").GetString().Should().Be("Username or Password is incorrect");
+        }
+
+        [Fact]
+        public async Task ExplanationModelsExhausted_ReturnsHttp200_WithItsErrorCodeAndMessage()
+        {
+            const string message = "Every available model has already explained this word.";
+            var context = new DefaultHttpContext();
+
+            var (handled, body) = await InvokeAsync(
+                new BusinessException(message, VocabularyConstants.ExplanationModelsExhaustedErrorCode), context);
+
+            handled.Should().BeTrue();
+            context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+            body.GetProperty("successful").GetBoolean().Should().BeFalse();
+            body.GetProperty("errorCode").GetInt32().Should().Be(40901);
+            body.GetProperty("message").GetString().Should().Be(message);
         }
 
         [Fact]
