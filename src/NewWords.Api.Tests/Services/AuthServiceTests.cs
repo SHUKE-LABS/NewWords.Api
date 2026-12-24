@@ -55,6 +55,17 @@ namespace NewWords.Api.Tests.Services
                 .ReturnsAsync(user);
         }
 
+        // Finds the user only by the stored email, so a lookup with any other value misses.
+        private void SetupLookupByStoredEmail(User user)
+        {
+            _userRepoMock.Setup(r => r.GetByEmailAsync(It.IsAny<string>()))
+                .ReturnsAsync((string email) => email == user.Email ? user : null);
+            _userRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<User, bool>>>(), null))
+                .ReturnsAsync((Expression<Func<User, bool>> predicate, string? _) =>
+                    predicate.Compile()(user) ? user : null);
+        }
+
         [Fact]
         public async Task RegisterAsync_StoresBcryptHash()
         {
@@ -121,7 +132,8 @@ namespace NewWords.Api.Tests.Services
             var act = () => service.LoginAsync(
                 new LoginRequest { Email = user.Email, Password = "wrong" }, JwtConfig);
 
-            await act.Should().ThrowAsync<Exception>();
+            await act.Should().ThrowAsync<Exception>()
+                .WithMessage("Username or Password is incorrect");
             _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Never);
         }
 
@@ -160,8 +172,64 @@ namespace NewWords.Api.Tests.Services
             var act = () => service.LoginAsync(
                 new LoginRequest { Email = user.Email, Password = "wrong" }, JwtConfig);
 
-            await act.Should().ThrowAsync<Exception>();
+            await act.Should().ThrowAsync<Exception>()
+                .WithMessage("Username or Password is incorrect");
             _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task LoginAsync_PaddedMixedCaseEmail_ReturnsStoredAccountSession()
+        {
+            const string password = "s3cret-pass";
+            var user = new User
+            {
+                Id = 7,
+                Email = "user@example.com",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 11),
+                NativeLanguage = "en-US",
+                CurrentLearningLanguage = "zh-CN",
+            };
+            SetupLookupByStoredEmail(user);
+
+            var session = await CreateService().LoginAsync(
+                new LoginRequest { Email = " User@Example.com ", Password = password }, JwtConfig);
+
+            session.Token.Should().NotBeNullOrWhiteSpace();
+            session.UserId.Should().Be(user.Id);
+            session.Email.Should().Be("user@example.com");
+        }
+
+        [Theory]
+        [InlineData(" pass ", " pass ", true)]
+        [InlineData(" pass ", "pass", false)]
+        [InlineData("pass", " pass", false)]
+        [InlineData("pass", "pass ", false)]
+        public async Task LoginAsync_ComparesPasswordWithoutTrimming(
+            string storedPassword, string submittedPassword, bool succeeds)
+        {
+            var user = new User
+            {
+                Id = 7,
+                Email = "user@example.com",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(storedPassword, workFactor: 11),
+                NativeLanguage = "en-US",
+                CurrentLearningLanguage = "zh-CN",
+            };
+            SetupLookupByStoredEmail(user);
+
+            var service = CreateService();
+            var act = () => service.LoginAsync(
+                new LoginRequest { Email = user.Email, Password = submittedPassword }, JwtConfig);
+
+            if (succeeds)
+            {
+                (await act()).UserId.Should().Be(user.Id);
+            }
+            else
+            {
+                await act.Should().ThrowAsync<Exception>()
+                    .WithMessage("Username or Password is incorrect");
+            }
         }
 
         [Fact]
