@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Text;
 using Api.Framework;
+using Api.Framework.Models;
 using FluentAssertions;
 using LLM;
 using LLM.Models;
@@ -14,6 +15,7 @@ using NewWords.Api.Constants;
 using NewWords.Api.Controllers;
 using NewWords.Api.Entities;
 using NewWords.Api.Exceptions;
+using NewWords.Api.Models.DTOs.Stories;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
 using NewWords.Api.Services.interfaces;
@@ -852,6 +854,55 @@ public class StoryServiceTests
             .Should().BeEquivalentTo("my-english-story", "my-spanish-story");
         favorites.DataList!.Select(story => story.Content)
             .Should().BeEquivalentTo("favorite-english-story", "favorite-spanish-story");
+    }
+
+    [Fact]
+    public async Task GetUserStoriesAsync_PagesStoriesFromTheSameSecondByHighestId()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStory(db, "newest", CurrentUserId, "en", 0, 300);
+        InsertStory(db, "tie-1", CurrentUserId, "en", 0, 200);
+        InsertStory(db, "tie-2", CurrentUserId, "en", 0, 200);
+        InsertStory(db, "tie-3", CurrentUserId, "en", 0, 200);
+        InsertStory(db, "oldest", CurrentUserId, "en", 0, 100);
+        StoryService service = CreateService(db, CreateUserRepository("en").Object);
+
+        List<string> contents = await ReadPagesAsync(page => service.GetUserStoriesAsync(CurrentUserId, 2, page));
+
+        contents.Should().Equal("newest", "tie-3", "tie-2", "tie-1", "oldest");
+    }
+
+    [Fact]
+    public async Task GetUserFavoriteStoriesAsync_PagesFavoritesFromTheSameSecondByHighestFavoriteId()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        // Story IDs run opposite to favorite IDs, so sorting ties by story ID gives another order.
+        long oldest = InsertStory(db, "oldest", 8, "en", 1, 100);
+        long tie3 = InsertStory(db, "tie-3", 8, "en", 1, 100);
+        long tie2 = InsertStory(db, "tie-2", 8, "en", 1, 100);
+        long tie1 = InsertStory(db, "tie-1", 8, "en", 1, 100);
+        long newest = InsertStory(db, "newest", 8, "en", 1, 100);
+        InsertFavorite(db, newest, 300);
+        InsertFavorite(db, tie1, 200);
+        InsertFavorite(db, tie2, 200);
+        InsertFavorite(db, tie3, 200);
+        InsertFavorite(db, oldest, 100);
+        StoryService service = CreateService(db, CreateUserRepository("en").Object);
+
+        List<string> contents = await ReadPagesAsync(page => service.GetUserFavoriteStoriesAsync(CurrentUserId, 2, page));
+
+        contents.Should().Equal("newest", "tie-3", "tie-2", "tie-1", "oldest");
+    }
+
+    private static async Task<List<string>> ReadPagesAsync(Func<int, Task<PageData<StoryDto>>> readPage)
+    {
+        List<string> contents = new();
+        for (int page = 1; page <= 3; page++)
+        {
+            contents.AddRange((await readPage(page)).DataList!.Select(story => story.Content));
+        }
+
+        return contents;
     }
 
     private static StoryService CreateService(SqlSugarClient db, IUserRepository userRepository)
