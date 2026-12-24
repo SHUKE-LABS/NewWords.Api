@@ -172,6 +172,17 @@ index on the form and both languages keeps one mapping when two first lookups ra
 look words up; there is no backfill. The migration is idempotent and is applied before the service
 restart.
 
+### 21: Accent-Sensitive Words
+This migration changes `WordCollection.WordText` from `utf8mb4_0900_ai_ci` to `utf8mb4_0900_as_cs`, so
+words that differ only by an accent (`schon` / `schön`) or by kana (`かき` / `かぎ`, `びょういん` /
+`びよういん`) get their own rows. `UQ_WordCollection_WordText` stays. The column is now also
+case-sensitive, so existing rows are lower-cased first, as `NormalizeWord` does for new ones.
+
+It then repairs explanations stored under such a neighbour's row: it creates the missing
+`WordCollection` row and points those explanations, and the `UserWords` rows that use them, to it.
+Words that a learner saved with the other word's explanation stay as they are, because the database
+does not record what was typed. The migration is idempotent and is applied before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis
