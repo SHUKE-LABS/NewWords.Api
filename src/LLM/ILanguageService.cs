@@ -46,7 +46,8 @@ public interface ILanguageService
 
     /// <summary>
     /// Generates an explanation with a specific agent and retains the server-only annotated
-    /// source alongside the clean Markdown result.
+    /// source alongside the clean Markdown result. Check IsSuccess: failures are returned, with
+    /// the provider's HTTP status when there is one.
     /// </summary>
     Task<ExplanationResult> GetMarkdownExplanationResultAsync(
         Agent agent,
