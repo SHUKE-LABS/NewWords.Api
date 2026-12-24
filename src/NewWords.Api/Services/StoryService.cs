@@ -69,13 +69,37 @@ namespace NewWords.Api.Services
             }
 
             var currentLearningLanguage = user.CurrentLearningLanguage;
+            var nativeLanguage = user.NativeLanguage;
             RefAsync<int> totalCount = 0;
+            // MappingColumn emits the SQL fragment passed as its second argument. The
+            // inner Stories query has no alias, while the correlated outer query uses `s`.
             var storyDtos = await db.Queryable<Story>()
                 .LeftJoin<UserFavoriteStory>((s, ufs) => s.Id == ufs.StoryId && ufs.UserId == userId)
                 .LeftJoin<UserStoryRead>((s, ufs, usr) => s.Id == usr.StoryId && usr.UserId == userId)
                 .Where(s => s.UserId != userId && s.LearningLanguage == currentLearningLanguage)
+                .Where(s => !SqlFunc.Subqueryable<Story>()
+                    .Where(ownerStory => ownerStory.UserId == userId &&
+                                         ownerStory.LearningLanguage == s.LearningLanguage &&
+                                         SqlFunc.MappingColumn(ownerStory.StoryWords, "HEX(StoryWords)") ==
+                                         SqlFunc.MappingColumn(s.StoryWords, "HEX(s.StoryWords)"))
+                    .Any())
+                .Where(s => !SqlFunc.Subqueryable<Story>()
+                    .Where(otherStory => otherStory.UserId != userId &&
+                                         otherStory.LearningLanguage == s.LearningLanguage &&
+                                         SqlFunc.MappingColumn(otherStory.StoryWords, "HEX(StoryWords)") ==
+                                         SqlFunc.MappingColumn(s.StoryWords, "HEX(s.StoryWords)") &&
+                                         (SqlFunc.IIF(otherStory.NativeLanguage == nativeLanguage, 1, 0) >
+                                              SqlFunc.IIF(s.NativeLanguage == nativeLanguage, 1, 0) ||
+                                          (SqlFunc.IIF(otherStory.NativeLanguage == nativeLanguage, 1, 0) ==
+                                               SqlFunc.IIF(s.NativeLanguage == nativeLanguage, 1, 0) &&
+                                           (otherStory.FavoriteCount > s.FavoriteCount ||
+                                            (otherStory.FavoriteCount == s.FavoriteCount &&
+                                             (otherStory.CreatedAt > s.CreatedAt ||
+                                              (otherStory.CreatedAt == s.CreatedAt && otherStory.Id > s.Id)))))))
+                    .Any())
                 .OrderBy(s => s.FavoriteCount, OrderByType.Desc)
                 .OrderBy(s => s.CreatedAt, OrderByType.Desc)
+                .OrderBy(s => s.Id, OrderByType.Desc)
                 .Select((s, ufs, usr) => new StoryDto
                 {
                     Id = s.Id,
@@ -251,6 +275,7 @@ namespace NewWords.Api.Services
                     Content = storyContent,
                     StoryWords = string.Join(", ", recentWords.Select(w => w.WordText)),
                     LearningLanguage = user.CurrentLearningLanguage,
+                    NativeLanguage = user.NativeLanguage,
                     ProviderModelName = modelName,
                     CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                 };
@@ -346,7 +371,13 @@ namespace NewWords.Api.Services
                 // Use core batch generation method
                 // Skip duplicate check for custom words, but keep it for recent words
                 var skipDuplicateCheck = !usingRecentWords; // true for custom words, false for recent words
-                var generatedStories = await GenerateStoriesFromWordBatchesAsync(userId, wordsForStory, targetLanguage, wordCollections, skipDuplicateCheck);
+                var generatedStories = await GenerateStoriesFromWordBatchesAsync(
+                    userId,
+                    wordsForStory,
+                    targetLanguage,
+                    user.NativeLanguage,
+                    wordCollections,
+                    skipDuplicateCheck);
 
                 logger.LogInformation($"Manual story generation completed for user {userId}: {generatedStories.Count} stories generated (using {(usingRecentWords ? "recent words" : "custom words")})");
                 return generatedStories;
@@ -390,7 +421,12 @@ namespace NewWords.Api.Services
                 // Use core batch generation method
                 // For automatic generation, always enable duplicate checking (default skipDuplicateCheck = false)
                 var wordsForStory = newWords.Select(w => w.WordText).ToList();
-                var generatedStories = await GenerateStoriesFromWordBatchesAsync(userId, wordsForStory, user.CurrentLearningLanguage, newWords);
+                var generatedStories = await GenerateStoriesFromWordBatchesAsync(
+                    userId,
+                    wordsForStory,
+                    user.CurrentLearningLanguage,
+                    user.NativeLanguage,
+                    newWords);
 
                 logger.LogInformation($"Automatic story generation completed for user {userId}: {generatedStories.Count} stories generated");
                 return generatedStories;
@@ -480,6 +516,7 @@ namespace NewWords.Api.Services
             int userId,
             List<string> words,
             string learningLanguage,
+            string nativeLanguage,
             List<WordCollection>? wordCollections = null,
             bool skipDuplicateCheck = false)
         {
@@ -526,6 +563,7 @@ namespace NewWords.Api.Services
                         Content = storyContent,
                         StoryWords = wordListString,
                         LearningLanguage = learningLanguage,
+                        NativeLanguage = nativeLanguage,
                         ProviderModelName = modelName,
                         CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                     };

@@ -39,6 +39,12 @@ namespace NewWords.Api.Entities
         public string LearningLanguage { get; set; } = string.Empty;
 
         /// <summary>
+        /// The owner's native language used for the glosses in the story.
+        /// </summary>
+        [SugarColumn(IsNullable = true, Length = 20)]
+        public string? NativeLanguage { get; set; }
+
+        /// <summary>
         /// Unix timestamp when the current user first read this story (NULL = unread).
         /// This is a computed property populated from UserStoryReads table.
         /// </summary>

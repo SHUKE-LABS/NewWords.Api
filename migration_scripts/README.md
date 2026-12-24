@@ -157,6 +157,13 @@ their product identifier (`premium_monthly` or `premium_yearly`) so the status e
 null for that field. Existing rows need no backfill. The `INFORMATION_SCHEMA` guard makes the
 migration idempotent and it is applied before the service restart.
 
+### 18: Story Gloss Native Language
+This migration adds the nullable `Stories.NativeLanguage` column and backfills it from the owning
+user's `Users.NativeLanguage`, copying the stored value exactly (including an empty string). Stories
+whose owner no longer exists remain nullable. New stories persist the owner's native language used
+for generated glosses. The column guard and repeatable backfill make the migration idempotent and it
+is applied before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis
