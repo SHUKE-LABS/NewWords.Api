@@ -70,7 +70,7 @@ Production deploy is **manually gated**, not push-triggered. A merge to `master`
 - **Jwt**: JWT authentication configuration  
 - **Agents**: LLM provider configurations (OpenAI primary, OpenRouter fallback)
 - **ExplanationRewrite**: Background rewrite of old explanations with the first explanation model; off by default, read live (settings are documented in `appsettings.json`)
-- **Vocabulary:LookupRateLimitPerHour** / **Stories:GenerationRateLimitPerHour**: Per-user hourly limits on word lookups (default 60, error `42903`) and manual story generation (default 10, error `42904`), read live; the daily story job is not limited
+- **Vocabulary:LookupRateLimitPerHour** / **Vocabulary:AddGenerationRateLimitPerHour** / **Stories:GenerationRateLimitPerHour**: Per-user hourly limits on word lookups (default 60, error `42903`), added words that need a model call (default 60, error `42905`) and manual story generation (default 10, error `42904`), read live; adding a word that already has an explanation and the daily story job are not limited
 - **SupportedLanguages**: Array of supported language codes and names
 - **AllowedCorsOrigins**: CORS configuration for frontend integration
 - **AppStore**: Apple App Store Server API credentials for receipt verification (see below)

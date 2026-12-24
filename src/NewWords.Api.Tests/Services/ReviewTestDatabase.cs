@@ -12,7 +12,7 @@ using SqlSugar;
 namespace NewWords.Api.Tests.Services;
 
 /// <summary>
-/// A SQLite file with the tables the review loop uses, and services on real repositories.
+/// A SQLite file with the tables the review loop and adding words use, and services on real repositories.
 /// </summary>
 internal sealed class ReviewTestDatabase : IDisposable
 {
@@ -58,6 +58,16 @@ internal sealed class ReviewTestDatabase : IDisposable
                 LastGradedDate INTEGER NULL,
                 UNIQUE (UserId, WordExplanationId)
             );
+            CREATE TABLE WordLookupForm (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Form TEXT NOT NULL,
+                LearningLanguage TEXT NOT NULL,
+                ExplanationLanguage TEXT NOT NULL,
+                WordCollectionId INTEGER NOT NULL,
+                CreatedAt INTEGER NOT NULL,
+                UpdatedAt INTEGER NOT NULL,
+                UNIQUE (Form, LearningLanguage, ExplanationLanguage)
+            );
             """);
     }
 
@@ -82,15 +92,17 @@ internal sealed class ReviewTestDatabase : IDisposable
 
     public ReviewService CreateReviewService(ISqlSugarClient? db = null) => new(new UserWordRepository(db ?? Db), Clock);
 
-    public VocabularyService CreateVocabularyService()
+    /// <summary>Limiters that are not passed in allow every request.</summary>
+    public VocabularyService CreateVocabularyService(
+        IWordAddRateLimiter? addRateLimiter = null,
+        IWordLookupRateLimiter? lookupRateLimiter = null,
+        int freeWordCap = EntitlementConstants.DefaultFreeWordCap)
     {
         var configuration = new Mock<IConfigurationService>();
         configuration.Setup(c => c.GetLanguageName("en")).Returns("English");
         configuration.Setup(c => c.GetLanguageName("zh")).Returns("Chinese");
         var entitlement = new Mock<IEntitlementService>();
-        entitlement.Setup(e => e.FreeWordCap).Returns(EntitlementConstants.DefaultFreeWordCap);
-        var rateLimiter = new Mock<IWordLookupRateLimiter>();
-        rateLimiter.Setup(r => r.TryAcquire(It.IsAny<int>())).Returns(true);
+        entitlement.Setup(e => e.FreeWordCap).Returns(freeWordCap);
         return new VocabularyService(
             Db,
             LanguageService.Object,
@@ -101,7 +113,8 @@ internal sealed class ReviewTestDatabase : IDisposable
             new RepositoryBase<WordLookupForm>(Db),
             new UserWordRepository(Db),
             entitlement.Object,
-            rateLimiter.Object,
+            lookupRateLimiter ?? Mock.Of<IWordLookupRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())),
+            addRateLimiter ?? Mock.Of<IWordAddRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())),
             Clock);
     }
 

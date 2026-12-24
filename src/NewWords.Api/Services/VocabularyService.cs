@@ -28,6 +28,7 @@ namespace NewWords.Api.Services
         IUserWordRepository userWordRepository,
         IEntitlementService entitlementService,
         IWordLookupRateLimiter lookupRateLimiter,
+        IWordAddRateLimiter addRateLimiter,
         TimeProvider timeProvider)
         : IVocabularyService
     {
@@ -99,6 +100,14 @@ namespace NewWords.Api.Services
 
                 if (explanation == null)
                 {
+                    if (!addRateLimiter.TryAcquire(userId))
+                    {
+                        logger.LogInformation("Add-word model call limit exceeded for user {UserId}", userId);
+                        throw new BusinessException(
+                            "Too many new words added. Please try again later.",
+                            VocabularyConstants.AddGenerationRateLimitExceededErrorCode);
+                    }
+
                     explanation = await GenerateAndPersistExplanationAsync(
                         userId,
                         wordTextTrimmed,
