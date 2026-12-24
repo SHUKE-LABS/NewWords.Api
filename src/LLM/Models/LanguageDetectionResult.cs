@@ -9,4 +9,7 @@ public class LanguageDetectionResult
     public decimal ConfidenceLevel { get; set; }
     public bool IsSuccessful { get; set; }
     public string? ErrorMessage { get; set; }
+
+    internal int? HttpStatusCode { get; set; }
+    internal string? ErrorCode { get; set; }
 }

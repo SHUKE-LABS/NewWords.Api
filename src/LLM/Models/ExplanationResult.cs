@@ -13,6 +13,8 @@ public class ExplanationResult
     public int? HttpStatusCode { get; set; } // To store the status code on failure
     public string? ErrorMessage { get; set; }
 
+    internal string? ErrorCode { get; set; }
+
     /// <summary>
     /// The provider Markdown before annotation removal. It is server-only and must never be
     /// serialized as part of an API response.

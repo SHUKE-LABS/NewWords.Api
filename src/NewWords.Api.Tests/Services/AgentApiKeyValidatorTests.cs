@@ -16,7 +16,7 @@ public class AgentApiKeyValidatorTests
         Provider = provider,
         BaseUrl = "https://openrouter.ai/api/v1",
         ApiKey = apiKey,
-        Models = ["google/gemma-4-26b-a4b-it"]
+        Models = ["openai/gpt-6-luna"]
     };
 
     [Theory]
@@ -66,7 +66,7 @@ public class AgentApiKeyValidatorTests
             Provider = "openrouter",
             BaseUrl = "https://openrouter.ai/api/v1",
             ApiKey = "XAI_API_KEY",
-            Models = ["openai/gpt-5.6-luna", "google/gemma-4-26b-a4b-it"]
+            Models = ["openai/gpt-6-luna", "openai/gpt-5.6-luna"]
         };
 
         var issues = AgentApiKeyValidator.FindPlaceholderApiKeyIssues([bad, Agent("openai", "sk-real-key-lower")]);

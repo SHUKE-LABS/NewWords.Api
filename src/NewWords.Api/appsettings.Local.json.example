@@ -21,21 +21,33 @@
     "KeyId": "APPLE_SIGN_IN_KEY_ID",
     "PrivateKeyB64": ""
   },
+  // Configure both provider keys locally. OpenAI is primary with gpt-6-luna;
+  // OpenRouter is the fallback with openai/gpt-6-luna, then openai/gpt-5.6-luna.
+  // The production placeholders are OPENAI_API_KEY and XAI_API_KEY in appsettings.json.
   "Agents":[
+    {
+      "Provider":"openai",
+      "BaseUrl":"https://api.openai.com/v1",
+      "ApiKey":"your-openai-api-key",
+      "Models":[
+        "gpt-6-luna"
+      ]
+    },
     {
       "Provider":"openrouter",
       "BaseUrl":"https://openrouter.ai/api/v1",
       "ApiKey":"your-openrouter-api-key",
       "Models":[
-        "openai/gpt-5.6-luna",
-        "google/gemma-4-26b-a4b-it"
+        "openai/gpt-6-luna",
+        "openai/gpt-5.6-luna"
       ]
     }
   ],
   "Explanation": {
     "PreferredModels": [
-      "openai/gpt-5.6-luna",
-      "google/gemma-4-26b-a4b-it"
+      "gpt-6-luna",
+      "openai/gpt-6-luna",
+      "openai/gpt-5.6-luna"
     ]
   },
   "GooglePlay": {

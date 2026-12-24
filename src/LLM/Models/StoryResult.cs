@@ -10,4 +10,6 @@ public class StoryResult
     public string? ModelName { get; set; }
     public int? HttpStatusCode { get; set; } // To store the status code on failure
     public string? ErrorMessage { get; set; }
+
+    internal string? ErrorCode { get; set; }
 }
