@@ -201,7 +201,9 @@ public class StoryServiceTests
         result.Should().NotBeNull();
         insertedStory.Should().NotBeNull();
         insertedStory!.NativeLanguage.Should().Be("zh-CN");
+        insertedStory.ProviderModelName.Should().Be("gpt-6-luna");
         result!.NativeLanguage.Should().Be("zh-CN");
+        result.ProviderModelName.Should().Be("gpt-6-luna");
     }
 
     [Fact]
@@ -305,7 +307,7 @@ public class StoryServiceTests
             {
                 IsSuccess = true,
                 Content = "Generated story",
-                ModelName = "test-model"
+                ModelName = "gpt-6-luna"
             });
         return languageService;
     }

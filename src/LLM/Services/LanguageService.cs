@@ -13,7 +13,9 @@ namespace LLM.Services;
 public class LanguageService(IConfigurationService configurationService, ILogger<LanguageService> logger) : ILanguageService
 {
     private const int ExplanationTimeoutSeconds = 12;
-    private const int MaxExplanationFallbacks = 1;
+    private const int ExplanationMaxCompletionTokens = 4096;
+    private const int StoryMaxCompletionTokens = 2048;
+    private const int LanguageDetectionMaxCompletionTokens = 100;
 
     internal static string BuildExplanationSystemPrompt(string nativeLanguageName, string learningLanguageName)
     {
@@ -86,6 +88,123 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         return Math.Round(stopwatch.Elapsed.TotalMilliseconds, 1);
     }
 
+    internal static Dictionary<string, object?> BuildChatCompletionRequest(
+        Agent agent,
+        string systemPrompt,
+        string userPrompt,
+        float temperature,
+        int maxCompletionTokens)
+    {
+        var requestData = new Dictionary<string, object?>
+        {
+            ["model"] = agent.ModelName,
+            ["messages"] = new object[]
+            {
+                new { role = "system", content = systemPrompt },
+                new { role = "user", content = userPrompt }
+            },
+            ["temperature"] = temperature
+        };
+
+        if (string.Equals(agent.Provider, "OpenAI", StringComparison.OrdinalIgnoreCase))
+        {
+            requestData["reasoning_effort"] = "none";
+            requestData["max_completion_tokens"] = maxCompletionTokens;
+        }
+        else
+        {
+            requestData["max_tokens"] = maxCompletionTokens;
+
+            if (string.Equals(agent.Provider, "OpenRouter", StringComparison.OrdinalIgnoreCase))
+            {
+                requestData["reasoning"] = new
+                {
+                    effort = "none",
+                    exclude = true
+                };
+            }
+        }
+
+        return requestData;
+    }
+
+    private static string? ExtractErrorCode(string? errorContent)
+    {
+        if (string.IsNullOrWhiteSpace(errorContent))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(errorContent);
+            var root = document.RootElement;
+            if (TryGetErrorCode(root, out var errorCode))
+            {
+                return errorCode;
+            }
+
+            if (root.TryGetProperty("error", out var error) && TryGetErrorCode(error, out errorCode))
+            {
+                return errorCode;
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private static bool TryGetErrorCode(JsonElement element, out string? errorCode)
+    {
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("code", out var code))
+        {
+            errorCode = code.ValueKind switch
+            {
+                JsonValueKind.String => code.GetString(),
+                JsonValueKind.Number => code.GetRawText(),
+                _ => null
+            };
+            return errorCode != null;
+        }
+
+        errorCode = null;
+        return false;
+    }
+
+    private static (int? HttpStatusCode, string? ErrorCode) GetTransportFailureDetails(Exception exception)
+    {
+        if (exception is FlurlHttpTimeoutException || exception is TaskCanceledException)
+        {
+            return (null, "timeout");
+        }
+
+        if (exception is FlurlHttpException flurlException)
+        {
+            return (flurlException.StatusCode, null);
+        }
+
+        return (null, null);
+    }
+
+    private void LogFallback(
+        Agent failedAgent,
+        Agent nextAgent,
+        int? httpStatusCode,
+        string? errorCode)
+    {
+        logger.LogWarning(
+            "LLM request failed; falling back to next agent. Provider={Provider}, Model={Model}, HttpStatus={HttpStatus}, ErrorCode={ErrorCode}, NextProvider={NextProvider}, NextModel={NextModel}",
+            failedAgent.Provider,
+            failedAgent.ModelName,
+            httpStatusCode,
+            errorCode,
+            nextAgent.Provider,
+            nextAgent.ModelName);
+    }
+
     /// <summary>
     /// Get Markdown formatted explanation using Flurl features
     /// </summary>
@@ -107,6 +226,7 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         var httpStatusCode = default(int?);
         var success = false;
         var errorMessage = string.Empty;
+        string? errorCode = null;
         var modelName = $"{agent.Provider}:{agent.ModelName}";
         var userPrompt = $"My input is: {inputText}";
         var systemPrompt = BuildExplanationSystemPrompt(nativeLanguageName, learningLanguageName);
@@ -122,25 +242,12 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         try
         {
             var apiUrl = agent.BaseUrl.TrimEnd('/') + "/chat/completions";
-            var requestData = new Dictionary<string, object?>
-            {
-                ["model"] = agent.ModelName,
-                ["messages"] = new object[]
-                {
-                    new { role = "system", content = systemPrompt },
-                    new { role = "user", content = userPrompt }
-                },
-                ["temperature"] = 0.1f
-            };
-
-            if (string.Equals(agent.Provider, "OpenRouter", StringComparison.OrdinalIgnoreCase))
-            {
-                requestData["reasoning"] = new
-                {
-                    effort = "none",
-                    exclude = true
-                };
-            }
+            var requestData = BuildChatCompletionRequest(
+                agent,
+                systemPrompt,
+                userPrompt,
+                0.1f,
+                ExplanationMaxCompletionTokens);
 
             var providerStopwatch = Stopwatch.StartNew();
 
@@ -166,7 +273,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                     IsSuccess = false,
                     ModelName = modelName,
                     HttpStatusCode = httpStatusCode,
-                    ErrorMessage = errorMessage
+                    ErrorMessage = errorMessage,
+                    ErrorCode = ExtractErrorCode(errorContent)
                 };
             }
 
@@ -226,6 +334,7 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         }
         catch (Exception ex)
         {
+            (httpStatusCode, errorCode) = GetTransportFailureDetails(ex);
             errorMessage = $"An exception occurred: {ex.Message}";
             logger.LogError(ex, "GetMarkdownExplanationAsync failed for word '{InputText}' with {ModelName}",
                 inputText, modelName);
@@ -234,7 +343,9 @@ public class LanguageService(IConfigurationService configurationService, ILogger
             {
                 IsSuccess = false,
                 ModelName = modelName,
-                ErrorMessage = errorMessage
+                HttpStatusCode = httpStatusCode,
+                ErrorMessage = errorMessage,
+                ErrorCode = errorCode
             };
         }
         finally
@@ -271,7 +382,7 @@ public class LanguageService(IConfigurationService configurationService, ILogger
     {
         var overallStopwatch = Stopwatch.StartNew();
         var explanationAgents = SelectExplanationAgents(configurationService.Agents, configurationService.PreferredExplanationModels);
-        var attemptLimit = Math.Min(explanationAgents.Count, MaxExplanationFallbacks + 1);
+        var attemptLimit = explanationAgents.Count;
         var attempts = 0;
         var lastModelName = string.Empty;
         var lastFallbackIndex = -1;
@@ -319,6 +430,15 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                     agentIndex);
                 return result;
             }
+
+            if (agentIndex + 1 < attemptLimit)
+            {
+                LogFallback(
+                    agent,
+                    explanationAgents[agentIndex + 1],
+                    result.HttpStatusCode,
+                    result.ErrorCode);
+            }
         }
 
         overallStopwatch.Stop();
@@ -341,13 +461,24 @@ public class LanguageService(IConfigurationService configurationService, ILogger
     /// </summary>
     public async Task<StoryResult> GetStoryWithFallbackAsync(string words, string languageName, string nativeLanguageName)
     {
+        List<Agent> agents = configurationService.Agents;
         StoryResult result = new StoryResult();
-        foreach (var agent in configurationService.Agents)
+        for (var agentIndex = 0; agentIndex < agents.Count; agentIndex++)
         {
+            Agent agent = agents[agentIndex];
             result = await GetStoryAsync(words, languageName, nativeLanguageName, agent);
             if (result.IsSuccess)
             {
                 return result;
+            }
+
+            if (agentIndex + 1 < agents.Count)
+            {
+                LogFallback(
+                    agent,
+                    agents[agentIndex + 1],
+                    result.HttpStatusCode,
+                    result.ErrorCode);
             }
         }
 
@@ -421,17 +552,12 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                                 CORRECT: "__Saturday__ (星期六) Emily went **hiking** (远足)" or "The alarm __went off__ (响起)"
                                 """;
 
-            // Build the request body
-            var requestData = new
-            {
-                model = agent.ModelName,
-                messages = new[]
-                {
-                    new {role = "system", content = systemPrompt},
-                    new {role = "user", content = userPrompt}
-                },
-                temperature = 0.7f, // Higher temperature for more creative stories
-            };
+            var requestData = BuildChatCompletionRequest(
+                agent,
+                systemPrompt,
+                userPrompt,
+                0.7f,
+                StoryMaxCompletionTokens);
 
             // Use Flurl's fluent API to send request with proper error handling
             var response = await apiUrl
@@ -448,7 +574,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                     IsSuccess = false,
                     ModelName = agent.ModelName,
                     HttpStatusCode = (int)response.ResponseMessage.StatusCode,
-                    ErrorMessage = $"HTTP {response.ResponseMessage.StatusCode}: {errorContent}"
+                    ErrorMessage = $"HTTP {response.ResponseMessage.StatusCode}: {errorContent}",
+                    ErrorCode = ExtractErrorCode(errorContent)
                 };
             }
 
@@ -488,24 +615,38 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         }
         catch (Exception ex)
         {
+            var failure = GetTransportFailureDetails(ex);
             return new StoryResult
             {
                 IsSuccess = false,
                 ModelName = agent.ModelName,
-                ErrorMessage = $"Exception during API call: {ex.Message}"
+                HttpStatusCode = failure.HttpStatusCode,
+                ErrorMessage = $"Exception during API call: {ex.Message}",
+                ErrorCode = failure.ErrorCode
             };
         }
     }
 
     public async Task<LanguageDetectionResult> GetDetectedLanguageWithFallbackAsync(string text)
     {
+        List<Agent> agents = configurationService.Agents;
         LanguageDetectionResult result = new LanguageDetectionResult();
-        foreach (var agent in configurationService.Agents)
+        for (var agentIndex = 0; agentIndex < agents.Count; agentIndex++)
         {
+            Agent agent = agents[agentIndex];
             result = await GetDetectedLanguageAsync(text, agent);
             if (result.IsSuccessful)
             {
                 return result;
+            }
+
+            if (agentIndex + 1 < agents.Count)
+            {
+                LogFallback(
+                    agent,
+                    agents[agentIndex + 1],
+                    result.HttpStatusCode,
+                    result.ErrorCode);
             }
         }
 
@@ -600,84 +741,100 @@ public class LanguageService(IConfigurationService configurationService, ILogger
 
         var userPrompt = $"input text is: {text}";
 
-        // Build the request body
-        var requestData = new
-        {
-            model = agent.ModelName,
-            messages = new[]
-            {
-                new {role = "system", content = systemPrompt},
-                new {role = "user", content = userPrompt}
-            },
-            temperature = 0.1f,
-            max_tokens = 100,
-        };
-
-        // Use Flurl's fluent API to send request with proper error handling
-        var apiUrl = agent.BaseUrl.TrimEnd('/') + "/chat/completions";
-        var response = await apiUrl
-            .WithHeader("Authorization", $"Bearer {agent.ApiKey}")
-            .WithTimeout(TimeSpan.FromSeconds(15))
-            .AllowHttpStatus("4xx,5xx")
-            .PostJsonAsync(requestData);
-
-        if (!response.ResponseMessage.IsSuccessStatusCode)
-        {
-            var errorContent = await response.GetStringAsync();
-            return new LanguageDetectionResult
-            {
-                IsSuccessful = false,
-                ErrorMessage = $"HTTP {response.ResponseMessage.StatusCode}: {errorContent}"
-            };
-        }
-
-        var apiResponse = await response.GetJsonAsync<ApiCompletionResponse>();
-
-        // Parse the response with better validation
-        if (apiResponse?.Choices == null || apiResponse.Choices.Length == 0)
-        {
-            var fullResponse = JsonSerializer.Serialize(apiResponse);
-            return new LanguageDetectionResult
-            {
-                IsSuccessful = false,
-                ErrorMessage = $"API response contains no choices. Full response: {fullResponse}"
-            };
-        }
-
-        var firstChoice = apiResponse.Choices[0];
-        if (firstChoice?.Message?.Content == null || string.IsNullOrWhiteSpace(firstChoice.Message.Content))
-        {
-            var fullResponse = JsonSerializer.Serialize(apiResponse);
-            return new LanguageDetectionResult
-            {
-                IsSuccessful = false,
-                ErrorMessage = $"API response choice contains no valid content. Full response: {fullResponse}"
-            };
-        }
-
         try
         {
-            var responseContent = firstChoice.Message.Content.Trim();
-            var jsonResponse = JsonSerializer.Deserialize<LanguageDetectionResult>(responseContent, JsonOptions.CaseInsensitive);
+            var requestData = BuildChatCompletionRequest(
+                agent,
+                systemPrompt,
+                userPrompt,
+                0.1f,
+                LanguageDetectionMaxCompletionTokens);
 
-            if (jsonResponse != null)
+            var apiUrl = agent.BaseUrl.TrimEnd('/') + "/chat/completions";
+            var response = await apiUrl
+                .WithHeader("Authorization", $"Bearer {agent.ApiKey}")
+                .WithTimeout(TimeSpan.FromSeconds(15))
+                .AllowHttpStatus("4xx,5xx")
+                .PostJsonAsync(requestData);
+
+            if (!response.ResponseMessage.IsSuccessStatusCode)
             {
-                jsonResponse.IsSuccessful = true;
-                return jsonResponse;
+                var errorContent = await response.GetStringAsync();
+                return new LanguageDetectionResult
+                {
+                    IsSuccessful = false,
+                    HttpStatusCode = (int)response.ResponseMessage.StatusCode,
+                    ErrorMessage = $"HTTP {response.ResponseMessage.StatusCode}: {errorContent}",
+                    ErrorCode = ExtractErrorCode(errorContent)
+                };
             }
 
+            var apiResponse = await response.GetJsonAsync<ApiCompletionResponse>();
+
+            if (apiResponse?.Choices == null || apiResponse.Choices.Length == 0)
+            {
+                return new LanguageDetectionResult
+                {
+                    IsSuccessful = false,
+                    ErrorMessage = $"API response contains no choices. Full response: {JsonSerializer.Serialize(apiResponse)}"
+                };
+            }
+
+            var firstChoice = apiResponse.Choices[0];
+            if (firstChoice?.Message?.Content == null || string.IsNullOrWhiteSpace(firstChoice.Message.Content))
+            {
+                return new LanguageDetectionResult
+                {
+                    IsSuccessful = false,
+                    ErrorMessage = $"API response choice contains no valid content. Full response: {JsonSerializer.Serialize(apiResponse)}"
+                };
+            }
+
+            try
+            {
+                var responseContent = firstChoice.Message.Content.Trim();
+                var jsonResponse = JsonSerializer.Deserialize<LanguageDetectionResult>(responseContent, JsonOptions.CaseInsensitive);
+
+                if (jsonResponse != null)
+                {
+                    jsonResponse.IsSuccessful = true;
+                    return jsonResponse;
+                }
+
+                return new LanguageDetectionResult
+                {
+                    IsSuccessful = false,
+                    ErrorMessage = "Failed to deserialize language detection response"
+                };
+            }
+            catch (JsonException jsonEx)
+            {
+                return new LanguageDetectionResult
+                {
+                    IsSuccessful = false,
+                    ErrorMessage = $"Invalid JSON response: {jsonEx.Message}"
+                };
+            }
+        }
+        catch (FlurlHttpException ex)
+        {
+            var failure = GetTransportFailureDetails(ex);
             return new LanguageDetectionResult
             {
                 IsSuccessful = false,
-                ErrorMessage = "Failed to deserialize language detection response"
+                HttpStatusCode = failure.HttpStatusCode,
+                ErrorMessage = $"Exception during language detection: {ex.Message}",
+                ErrorCode = failure.ErrorCode
             };
         }
-        catch (JsonException jsonEx)
+        catch (TaskCanceledException ex)
         {
             return new LanguageDetectionResult
             {
                 IsSuccessful = false,
-                ErrorMessage = $"Invalid JSON response: {jsonEx.Message}"
+                HttpStatusCode = null,
+                ErrorMessage = $"Exception during language detection: {ex.Message}",
+                ErrorCode = "timeout"
             };
         }
     }

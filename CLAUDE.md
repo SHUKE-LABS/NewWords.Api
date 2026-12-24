@@ -18,7 +18,7 @@ This is a .NET 8 Web API solution with a clean architecture pattern:
 ### Key Components
 - **Entity Framework**: Uses SqlSugar ORM for database operations with MySQL
 - **Authentication**: JWT Bearer token authentication
-- **LLM Integration**: Multi-provider AI service supporting OpenRouter and other providers with fallback mechanisms
+- **LLM Integration**: Multi-provider AI service using OpenAI first and OpenRouter fallback for explanations, stories, and language detection
 - **Language Support**: 25+ supported languages for vocabulary learning
 - **Repository Pattern**: Generic repository base classes for data access
 - **Logging**: NLog with Seq integration for centralized structured logging
@@ -67,7 +67,7 @@ Production deploy is **manually gated**, not push-triggered. A merge to `master`
 ### Key Configuration Sections
 - **DatabaseConnectionOptions**: MySQL connection settings
 - **Jwt**: JWT authentication configuration  
-- **Agents**: LLM provider configurations (OpenRouter, etc.)
+- **Agents**: LLM provider configurations (OpenAI primary, OpenRouter fallback)
 - **SupportedLanguages**: Array of supported language codes and names
 - **AllowedCorsOrigins**: CORS configuration for frontend integration
 - **AppStore**: Apple App Store Server API credentials for receipt verification (see below)
@@ -81,14 +81,19 @@ The `Redis` section wires the [ConfigManager.Provider](https://www.nuget.org/pac
 - **Registered last** in `Program.cs`, so values in Redis take authority over `appsettings.json`, environment variables, and command-line args.
 - **Optional**: the source is only added when the connection string and prefix are set and the connection string is not the unsubstituted `PRODUCTION_REDIS_CONNECTION` placeholder. If Redis is unreachable, the app degrades gracefully and boots from `appsettings.json`.
 - **Key format**: `newwords.api:<config-path>`. The provider strips the `newwords.api:` prefix and exposes the rest as a flat `IConfiguration` key (no JSON parsing), so arrays use the standard .NET indexed form. Examples:
-  - `newwords.api:Agents:0:Provider` → `openrouter`
-  - `newwords.api:Agents:0:BaseUrl` → `https://openrouter.ai/api/v1`
-  - `newwords.api:Agents:0:ApiKey` → `<key>`
-  - `newwords.api:Agents:0:Models:0` → `openai/gpt-5.6-luna`
-  - `newwords.api:Agents:0:Models:1` → `google/gemma-4-26b-a4b-it`
-  - `newwords.api:Explanation:PreferredModels:0` → `openai/gpt-5.6-luna`
-  - `newwords.api:Explanation:PreferredModels:1` → `google/gemma-4-26b-a4b-it`
-  - The active rollout uses exactly indexes `:0..1`. When updating an existing Redis configuration, remove stale `newwords.api:Agents:0:Models:2` and `newwords.api:Explanation:PreferredModels:2` keys (and any higher indexes).
+- `newwords.api:Agents:0:Provider` → `openai`
+- `newwords.api:Agents:0:BaseUrl` → `https://api.openai.com/v1`
+- `newwords.api:Agents:0:ApiKey` → `OPENAI_API_KEY` (the deploy secret must be set before a production deploy)
+- `newwords.api:Agents:0:Models:0` → `gpt-6-luna`
+- `newwords.api:Agents:1:Provider` → `openrouter`
+- `newwords.api:Agents:1:BaseUrl` → `https://openrouter.ai/api/v1`
+- `newwords.api:Agents:1:ApiKey` → `XAI_API_KEY` (the deploy secret must be set before a production deploy)
+- `newwords.api:Agents:1:Models:0` → `openai/gpt-6-luna`
+- `newwords.api:Agents:1:Models:1` → `openai/gpt-5.6-luna`
+- `newwords.api:Explanation:PreferredModels:0` → `gpt-6-luna`
+- `newwords.api:Explanation:PreferredModels:1` → `openai/gpt-6-luna`
+- `newwords.api:Explanation:PreferredModels:2` → `openai/gpt-5.6-luna`
+- The active rollout uses exactly `Agents:0` for OpenAI, `Agents:1` for OpenRouter with `Models:0..1`, and `Explanation:PreferredModels:0..2`. Before Redis becomes authoritative, remove stale `newwords.api:Agents:0:*` OpenRouter keys, old `Agents:0:Models:1` model values, any `Agents:1:*` leftovers, and stale preferred-model indexes above `:2`.
 - API keys live in Redis (an internal-only service; operator key visibility is accepted). Auth on the ConfigManager.Web edit path is a deployment concern (internal-only bind / reverse-proxy auth), not app code.
 - No-restart reload of these values pairs with issue #20; the provider's pub/sub reload is in place, but cached config consumers are refreshed there.
 
@@ -96,10 +101,13 @@ The `Redis` section wires the [ConfigManager.Provider](https://www.nuget.org/pac
 
 Once `PRODUCTION_REDIS_CONNECTION` is substituted to a real connection string, Redis is registered last and becomes authoritative for `Agents:*` and `Explanation:PreferredModels:*` (last-registered-wins). If those keys aren't fully populated in ConfigManager.Web at that moment (e.g. `Provider` set but `ApiKey` missing/empty), the Production fail-fast in `Program.cs` (`AgentApiKeyValidator`, issue #6) throws on every restart and the service crash-loops. Follow this order so the switch is verified locally first:
 
+Set both GitHub deploy secrets `OPENAI_API_KEY` and `XAI_API_KEY` before the manual production deploy. The workflow substitutes them into the two shipped agents; an unset secret leaves an empty key and the production fail-fast stops the deploy.
+
 1. **Populate every required key in ConfigManager.Web** for the `newwords.api` prefix before touching the production secret:
-   - `newwords.api:Agents:0:Provider`, `:BaseUrl`, `:ApiKey`, `:Models:0..1` (`:0` Luna first, `:1` Gemma 4 fallback)
-   - `newwords.api:Explanation:PreferredModels:0..1` (`:0` Luna first, `:1` Gemma 4 fallback)
-   - When replacing an existing model list, remove stale `:2` (and higher) keys from both paths.
+   - `newwords.api:Agents:0:Provider`, `:BaseUrl`, `:ApiKey` (`OPENAI_API_KEY`), `:Models:0` (`gpt-6-luna`)
+   - `newwords.api:Agents:1:Provider`, `:BaseUrl`, `:ApiKey` (`XAI_API_KEY`), `:Models:0..1` (`openai/gpt-6-luna`, then `openai/gpt-5.6-luna`)
+   - `newwords.api:Explanation:PreferredModels:0..2` (`gpt-6-luna`, `openai/gpt-6-luna`, `openai/gpt-5.6-luna`)
+   - Remove stale keys above those indexes and old `Agents:0` OpenRouter values before enabling the Redis override.
 2. **Verify locally against the same Redis instance/prefix.** Point `appsettings.Local.json`'s `Redis` section (`ConnectionString`, `Database`, `ProjectPrefix`) at the same instance, run the API, and confirm:
    - startup logs show no `AgentApiKeyValidator` issues, and
    - a real explanation request succeeds end-to-end.
@@ -154,7 +162,7 @@ grandfathering question if a future bulk import reintroduces pre-cap accounts.
 - Local development settings in `appsettings.Local.json` (git-ignored)
 - Production secrets should be replaced in `appsettings.json` by the deploy workflow (placeholders:
   `PRODUCTION_MYSQL_PASSWORD`, `PRODUCTION_SYMMETRIC_SECURITY_KEY`, `PRODUCTION_REDIS_CONNECTION`,
-  `XAI_API_KEY`, `seq-api-key-placeholder` from `PRODUCTION_SEQ_API_KEY`, and the Apple `AppStore`
+  `OPENAI_API_KEY`, `XAI_API_KEY`, `seq-api-key-placeholder` from `PRODUCTION_SEQ_API_KEY`, and the Apple `AppStore`
   keys). Sign in with Apple values use the `PRODUCTION_APPLE_SIGN_IN_*` variables/secret described
   above; do not commit the `.p8` private key.
 
