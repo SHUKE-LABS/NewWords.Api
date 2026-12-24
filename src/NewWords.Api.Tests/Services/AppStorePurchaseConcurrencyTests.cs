@@ -37,6 +37,7 @@ public class AppStorePurchaseConcurrencyTests
                     PremiumExpiresAt INTEGER,
                     Store TEXT,
                     OriginalTransactionId TEXT,
+                    ProductId TEXT,
                     CreatedAt INTEGER NOT NULL,
                     UpdatedAt INTEGER NOT NULL
                 );
@@ -99,7 +100,11 @@ public class AppStorePurchaseConcurrencyTests
         var verifier = new Mock<IAppleTransactionVerifier>();
         verifier
             .Setup(item => item.VerifyAsync("transaction-1"))
-            .ReturnsAsync(new AppleVerifiedTransaction("original-1", "premium.monthly", expiresMs, 0));
+            .ReturnsAsync(new AppleVerifiedTransaction(
+                "original-1",
+                EntitlementConstants.AppleMonthlyProductId,
+                expiresMs,
+                0));
 
         var userWords = new Mock<IUserWordRepository>();
         userWords

@@ -150,6 +150,13 @@ verification requests can grant a purchase to only one account; `UserId` has a l
 account deletion. Existing manual `UserEntitlements` rows need no backfill. The migration is
 idempotent and is applied before the service restart.
 
+### 17: User Entitlement Product ID
+This migration adds the nullable `UserEntitlements.ProductId` column. Verified Apple receipts store
+their product identifier (`premium_monthly` or `premium_yearly`) so the status endpoint can return
+`premiumPeriod` as `monthly` or `yearly`; manual grants, legacy rows, and unknown products return
+null for that field. Existing rows need no backfill. The `INFORMATION_SCHEMA` guard makes the
+migration idempotent and it is applied before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

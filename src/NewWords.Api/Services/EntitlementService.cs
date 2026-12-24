@@ -40,13 +40,19 @@ namespace NewWords.Api.Services
             return new EntitlementStatusDto
             {
                 Plan = isPremium ? "premium" : "free",
+                PremiumPeriod = isPremium ? GetPremiumPeriod(entitlement?.ProductId) : null,
                 PremiumExpiresAt = entitlement?.PremiumExpiresAt,
                 SavedWordCount = savedWordCount,
                 WordCap = FreeWordCap
             };
         }
 
-        public async Task UpsertAsync(int userId, long? premiumExpiresAt, string? store, string? originalTransactionId)
+        public async Task UpsertAsync(
+            int userId,
+            long? premiumExpiresAt,
+            string? store,
+            string? originalTransactionId,
+            string? productId)
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var existing = await entitlementRepository.GetFirstOrDefaultAsync(e => e.UserId == userId);
@@ -59,6 +65,7 @@ namespace NewWords.Api.Services
                     PremiumExpiresAt = premiumExpiresAt,
                     Store = store,
                     OriginalTransactionId = originalTransactionId,
+                    ProductId = productId,
                     CreatedAt = now,
                     UpdatedAt = now
                 });
@@ -77,8 +84,19 @@ namespace NewWords.Api.Services
             existing.PremiumExpiresAt = premiumExpiresAt;
             existing.Store = store;
             existing.OriginalTransactionId = originalTransactionId;
+            existing.ProductId = productId;
             existing.UpdatedAt = now;
             await entitlementRepository.UpdateAsync(existing);
+        }
+
+        private static string? GetPremiumPeriod(string? productId)
+        {
+            return productId switch
+            {
+                EntitlementConstants.AppleMonthlyProductId => EntitlementConstants.MonthlyPremiumPeriod,
+                EntitlementConstants.AppleYearlyProductId => EntitlementConstants.YearlyPremiumPeriod,
+                _ => null
+            };
         }
 
         private static bool IsPremium(UserEntitlement? entitlement)

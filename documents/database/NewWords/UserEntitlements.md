@@ -1,8 +1,9 @@
 # Database: NewWords Table: UserEntitlements
 
 Server-side subscription entitlement, one row per user (issue #37). A user is premium iff
-`PremiumExpiresAt` is non-null and greater than the current unix time. `Store` and
-`OriginalTransactionId` are populated by the store-receipt verification ticket.
+`PremiumExpiresAt` is non-null and greater than the current unix time. `Store`,
+`OriginalTransactionId`, and `ProductId` are populated by store-receipt verification when
+available; manual grants and legacy rows may leave them null.
 
  Field                 | Type        | Null | Default | Comment
 -----------------------|-------------|------|---------|---------
@@ -11,6 +12,7 @@ Server-side subscription entitlement, one row per user (issue #37). A user is pr
  PremiumExpiresAt      | bigint      | YES  | NULL    | Unix seconds; premium iff non-null and > now
  Store                 | varchar(32) | YES  | NULL    | Granting store (e.g. appstore, playstore)
  OriginalTransactionId | varchar(255)| YES  | NULL    | Store transaction id for renewal/refund correlation
+ ProductId             | varchar(255)| YES  | NULL    | Verified store product id (e.g. premium_monthly or premium_yearly)
  CreatedAt             | bigint      | NO   |         | Unix seconds
  UpdatedAt             | bigint      | NO   |         | Unix seconds
 

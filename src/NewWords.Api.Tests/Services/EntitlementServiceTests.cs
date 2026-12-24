@@ -108,6 +108,7 @@ namespace NewWords.Api.Tests.Services
             var status = await service.GetStatusAsync(1);
 
             status.Plan.Should().Be("free");
+            status.PremiumPeriod.Should().BeNull();
             status.PremiumExpiresAt.Should().BeNull();
             status.SavedWordCount.Should().Be(42);
             status.WordCap.Should().Be(500);
@@ -117,16 +118,95 @@ namespace NewWords.Api.Tests.Services
         public async Task GetStatusAsync_PremiumUser_ReturnsPremiumPlanAndExpiry()
         {
             var expiry = Now() + 3600;
-            SetupEntitlement(new UserEntitlement { UserId = 1, PremiumExpiresAt = expiry });
+            SetupEntitlement(new UserEntitlement
+            {
+                UserId = 1,
+                PremiumExpiresAt = expiry,
+                ProductId = EntitlementConstants.AppleMonthlyProductId
+            });
             _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(1000);
             var service = CreateService(BuildConfig(freeWordCap: "500"));
 
             var status = await service.GetStatusAsync(1);
 
             status.Plan.Should().Be("premium");
+            status.PremiumPeriod.Should().Be(EntitlementConstants.MonthlyPremiumPeriod);
             status.PremiumExpiresAt.Should().Be(expiry);
             status.SavedWordCount.Should().Be(1000);
             status.WordCap.Should().Be(500);
+        }
+
+        [Fact]
+        public async Task GetStatusAsync_YearlyPremiumUser_ReturnsYearlyPeriod()
+        {
+            var expiry = Now() + 3600;
+            SetupEntitlement(new UserEntitlement
+            {
+                UserId = 1,
+                PremiumExpiresAt = expiry,
+                ProductId = EntitlementConstants.AppleYearlyProductId
+            });
+            _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(1000);
+            var service = CreateService();
+
+            var status = await service.GetStatusAsync(1);
+
+            status.Plan.Should().Be("premium");
+            status.PremiumPeriod.Should().Be(EntitlementConstants.YearlyPremiumPeriod);
+        }
+
+        [Fact]
+        public async Task GetStatusAsync_ExpiredYearlySubscription_ReturnsNullPeriod()
+        {
+            SetupEntitlement(new UserEntitlement
+            {
+                UserId = 1,
+                PremiumExpiresAt = Now() - 60,
+                ProductId = EntitlementConstants.AppleYearlyProductId
+            });
+            _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(42);
+            var service = CreateService();
+
+            var status = await service.GetStatusAsync(1);
+
+            status.Plan.Should().Be("free");
+            status.PremiumPeriod.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task GetStatusAsync_ManualPremiumGrant_ReturnsNullPeriod()
+        {
+            SetupEntitlement(new UserEntitlement
+            {
+                UserId = 1,
+                PremiumExpiresAt = Now() + 3600,
+                ProductId = null
+            });
+            _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(42);
+            var service = CreateService();
+
+            var status = await service.GetStatusAsync(1);
+
+            status.Plan.Should().Be("premium");
+            status.PremiumPeriod.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task GetStatusAsync_UnknownProduct_ReturnsNullPeriod()
+        {
+            SetupEntitlement(new UserEntitlement
+            {
+                UserId = 1,
+                PremiumExpiresAt = Now() + 3600,
+                ProductId = "premium_lifetime"
+            });
+            _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(42);
+            var service = CreateService();
+
+            var status = await service.GetStatusAsync(1);
+
+            status.Plan.Should().Be("premium");
+            status.PremiumPeriod.Should().BeNull();
         }
 
         // ---- UpsertAsync ----
@@ -142,13 +222,19 @@ namespace NewWords.Api.Tests.Services
             var service = CreateService();
 
             var expiry = Now() + 3600;
-            await service.UpsertAsync(1, expiry, "appstore", "txn-1");
+            await service.UpsertAsync(
+                1,
+                expiry,
+                "appstore",
+                "txn-1",
+                EntitlementConstants.AppleMonthlyProductId);
 
             inserted.Should().NotBeNull();
             inserted!.UserId.Should().Be(1);
             inserted.PremiumExpiresAt.Should().Be(expiry);
             inserted.Store.Should().Be("appstore");
             inserted.OriginalTransactionId.Should().Be("txn-1");
+            inserted.ProductId.Should().Be(EntitlementConstants.AppleMonthlyProductId);
             inserted.CreatedAt.Should().BeGreaterThan(0);
             inserted.UpdatedAt.Should().Be(inserted.CreatedAt);
             _entitlementRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserEntitlement>()), Times.Never);
@@ -168,11 +254,12 @@ namespace NewWords.Api.Tests.Services
             var service = CreateService();
 
             var expiry = Now() + 7200;
-            await service.UpsertAsync(1, expiry, "playstore", "txn-2");
+            await service.UpsertAsync(1, expiry, "playstore", "txn-2", "play_product");
 
             existing.PremiumExpiresAt.Should().Be(expiry);
             existing.Store.Should().Be("playstore");
             existing.OriginalTransactionId.Should().Be("txn-2");
+            existing.ProductId.Should().Be("play_product");
             existing.UpdatedAt.Should().BeGreaterThan(111);
             _entitlementRepoMock.Verify(r => r.UpdateAsync(existing), Times.Once);
             _entitlementRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserEntitlement>()), Times.Never);
@@ -189,17 +276,24 @@ namespace NewWords.Api.Tests.Services
                 PremiumExpiresAt = laterExpiry,
                 Store = "manual",
                 OriginalTransactionId = null,
+                ProductId = EntitlementConstants.AppleYearlyProductId,
                 CreatedAt = 111,
                 UpdatedAt = 222
             };
             SetupEntitlement(existing);
             var service = CreateService();
 
-            await service.UpsertAsync(1, laterExpiry - 1, "appstore", "txn-old");
+            await service.UpsertAsync(
+                1,
+                laterExpiry - 1,
+                "appstore",
+                "txn-old",
+                EntitlementConstants.AppleMonthlyProductId);
 
             existing.PremiumExpiresAt.Should().Be(laterExpiry);
             existing.Store.Should().Be("manual");
             existing.OriginalTransactionId.Should().BeNull();
+            existing.ProductId.Should().Be(EntitlementConstants.AppleYearlyProductId);
             existing.UpdatedAt.Should().Be(222);
             _entitlementRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserEntitlement>()), Times.Never);
         }
@@ -214,6 +308,7 @@ namespace NewWords.Api.Tests.Services
                 PremiumExpiresAt = Now() + 3600,
                 Store = "appstore",
                 OriginalTransactionId = "txn-1",
+                ProductId = EntitlementConstants.AppleMonthlyProductId,
                 CreatedAt = 111,
                 UpdatedAt = 111
             };
@@ -222,11 +317,17 @@ namespace NewWords.Api.Tests.Services
             var service = CreateService();
             var laterExpiry = Now() + 7200;
 
-            await service.UpsertAsync(1, laterExpiry, "appstore", "txn-1");
+            await service.UpsertAsync(
+                1,
+                laterExpiry,
+                "appstore",
+                "txn-1",
+                EntitlementConstants.AppleYearlyProductId);
 
             existing.PremiumExpiresAt.Should().Be(laterExpiry);
             existing.Store.Should().Be("appstore");
             existing.OriginalTransactionId.Should().Be("txn-1");
+            existing.ProductId.Should().Be(EntitlementConstants.AppleYearlyProductId);
             _entitlementRepoMock.Verify(r => r.UpdateAsync(existing), Times.Once);
         }
     }

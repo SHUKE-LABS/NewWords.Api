@@ -49,8 +49,16 @@ namespace NewWords.Api.Tests.Services
         public async Task VerifyAndGrant_ActiveSubscription_UpsertsEntitlementWithSecondsStoreAndOriginalTxn()
         {
             var expiresMs = NowMs() + 30L * 24 * 60 * 60 * 1000; // ~30 days out
-            SetupVerified(new AppleVerifiedTransaction(OriginalTransactionId, "premium.monthly", expiresMs, 0));
-            var expectedStatus = new EntitlementStatusDto { Plan = "premium" };
+            SetupVerified(new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId,
+                expiresMs,
+                0));
+            var expectedStatus = new EntitlementStatusDto
+            {
+                Plan = "premium",
+                PremiumPeriod = EntitlementConstants.MonthlyPremiumPeriod
+            };
             _entitlementMock.Setup(e => e.GetStatusAsync(UserId)).ReturnsAsync(expectedStatus);
 
             var service = CreateService();
@@ -65,7 +73,35 @@ namespace NewWords.Api.Tests.Services
                 UserId,
                 expiresMs / 1000,                       // stored as UNIX seconds
                 EntitlementConstants.AppleStore,        // "appstore"
-                OriginalTransactionId), Times.Once);
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId), Times.Once);
+        }
+
+        [Fact]
+        public async Task VerifyAndGrant_YearlySubscription_ReturnsYearlyPeriodAndForwardsProductId()
+        {
+            var expiresMs = NowMs() + 365L * 24 * 60 * 60 * 1000;
+            SetupVerified(new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                EntitlementConstants.AppleYearlyProductId,
+                expiresMs,
+                0));
+            var expectedStatus = new EntitlementStatusDto
+            {
+                Plan = "premium",
+                PremiumPeriod = EntitlementConstants.YearlyPremiumPeriod
+            };
+            _entitlementMock.Setup(e => e.GetStatusAsync(UserId)).ReturnsAsync(expectedStatus);
+
+            var result = await CreateService().VerifyAndGrantAsync(UserId, TransactionId);
+
+            result.Should().BeSameAs(expectedStatus);
+            _entitlementMock.Verify(e => e.UpsertAsync(
+                UserId,
+                expiresMs / 1000,
+                EntitlementConstants.AppleStore,
+                OriginalTransactionId,
+                EntitlementConstants.AppleYearlyProductId), Times.Once);
         }
 
         [Fact]
@@ -78,7 +114,7 @@ namespace NewWords.Api.Tests.Services
             var expiresMs = NowMs() + 30L * 24 * 60 * 60 * 1000;
             var sandboxTransaction = new AppleVerifiedTransaction(
                 OriginalTransactionId,
-                "premium.monthly",
+                EntitlementConstants.AppleMonthlyProductId,
                 expiresMs,
                 0);
             clientMock.Setup(c => c.GetVerifiedTransactionAsync(AppleEnv.Sandbox, TransactionId))
@@ -88,7 +124,11 @@ namespace NewWords.Api.Tests.Services
                 clientMock.Object,
                 new ConfigurationBuilder().Build(),
                 NullLogger<AppleTransactionVerifier>.Instance);
-            var expectedStatus = new EntitlementStatusDto { Plan = "premium" };
+            var expectedStatus = new EntitlementStatusDto
+            {
+                Plan = "premium",
+                PremiumPeriod = EntitlementConstants.MonthlyPremiumPeriod
+            };
             _entitlementMock.Setup(e => e.GetStatusAsync(UserId)).ReturnsAsync(expectedStatus);
 
             var result = await CreateService(verifier).VerifyAndGrantAsync(UserId, TransactionId);
@@ -98,7 +138,8 @@ namespace NewWords.Api.Tests.Services
                 UserId,
                 expiresMs / 1000,
                 EntitlementConstants.AppleStore,
-                OriginalTransactionId), Times.Once);
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId), Times.Once);
             clientMock.Verify(c => c.GetVerifiedTransactionAsync(AppleEnv.Production, TransactionId), Times.Once);
             clientMock.Verify(c => c.GetVerifiedTransactionAsync(AppleEnv.Sandbox, TransactionId), Times.Once);
         }
@@ -107,7 +148,11 @@ namespace NewWords.Api.Tests.Services
         public async Task VerifyAndGrant_ExpiredSubscription_RejectsAndGrantsNothing()
         {
             var expiredMs = NowMs() - 1000;
-            SetupVerified(new AppleVerifiedTransaction(OriginalTransactionId, "premium.monthly", expiredMs, 0));
+            SetupVerified(new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId,
+                expiredMs,
+                0));
 
             var service = CreateService();
             var act = () => service.VerifyAndGrantAsync(UserId, TransactionId);
@@ -115,7 +160,8 @@ namespace NewWords.Api.Tests.Services
             (await act.Should().ThrowAsync<BusinessException>())
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>()), Times.Never);
             _purchaseBindingMock.Verify(binding => binding.EnsureOwnedAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
         }
@@ -125,7 +171,11 @@ namespace NewWords.Api.Tests.Services
         {
             var futureMs = NowMs() + 30L * 24 * 60 * 60 * 1000;
             // Not expired, but revoked (refunded) -> RevocationDate is set.
-            SetupVerified(new AppleVerifiedTransaction(OriginalTransactionId, "premium.monthly", futureMs, NowMs()));
+            SetupVerified(new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId,
+                futureMs,
+                NowMs()));
 
             var service = CreateService();
             var act = () => service.VerifyAndGrantAsync(UserId, TransactionId);
@@ -133,7 +183,8 @@ namespace NewWords.Api.Tests.Services
             (await act.Should().ThrowAsync<BusinessException>())
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>()), Times.Never);
             _purchaseBindingMock.Verify(binding => binding.EnsureOwnedAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
         }
@@ -150,7 +201,8 @@ namespace NewWords.Api.Tests.Services
             (await act.Should().ThrowAsync<BusinessException>())
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>()), Times.Never);
         }
 
         [Fact]
@@ -173,7 +225,8 @@ namespace NewWords.Api.Tests.Services
             (await act.Should().ThrowAsync<BusinessException>())
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>()), Times.Never);
             logger.Entries.Should().ContainSingle(entry =>
                 entry.Level == LogLevel.Warning
                 && entry.Message.Contains("Production", StringComparison.Ordinal)
@@ -194,7 +247,8 @@ namespace NewWords.Api.Tests.Services
             (await act.Should().ThrowAsync<BusinessException>())
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>()), Times.Never);
         }
 
         [Fact]
@@ -203,16 +257,30 @@ namespace NewWords.Api.Tests.Services
             // Restore on a new device sends the current transaction id through the same path; the
             // grant must succeed and the fresh status returned.
             var expiresMs = NowMs() + 7L * 24 * 60 * 60 * 1000;
-            SetupVerified(new AppleVerifiedTransaction(OriginalTransactionId, "premium.monthly", expiresMs, 0));
-            var premiumStatus = new EntitlementStatusDto { Plan = "premium", PremiumExpiresAt = expiresMs / 1000 };
+            SetupVerified(new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId,
+                expiresMs,
+                0));
+            var premiumStatus = new EntitlementStatusDto
+            {
+                Plan = "premium",
+                PremiumPeriod = EntitlementConstants.MonthlyPremiumPeriod,
+                PremiumExpiresAt = expiresMs / 1000
+            };
             _entitlementMock.Setup(e => e.GetStatusAsync(UserId)).ReturnsAsync(premiumStatus);
 
             var service = CreateService();
             var result = await service.VerifyAndGrantAsync(UserId, TransactionId);
 
             result.Plan.Should().Be("premium");
+            result.PremiumPeriod.Should().Be(EntitlementConstants.MonthlyPremiumPeriod);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                UserId, expiresMs / 1000, EntitlementConstants.AppleStore, OriginalTransactionId), Times.Once);
+                UserId,
+                expiresMs / 1000,
+                EntitlementConstants.AppleStore,
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId), Times.Once);
             _entitlementMock.Verify(e => e.GetStatusAsync(UserId), Times.Once);
         }
 
@@ -220,7 +288,11 @@ namespace NewWords.Api.Tests.Services
         public async Task VerifyAndGrant_PurchaseOwnedByAnotherAccount_RejectsWithoutChangingEntitlement()
         {
             var expiresMs = NowMs() + 30L * 24 * 60 * 60 * 1000;
-            SetupVerified(new AppleVerifiedTransaction(OriginalTransactionId, "premium.monthly", expiresMs, 0));
+            SetupVerified(new AppleVerifiedTransaction(
+                OriginalTransactionId,
+                EntitlementConstants.AppleMonthlyProductId,
+                expiresMs,
+                0));
             var service = CreateService();
             _purchaseBindingMock
                 .Setup(binding => binding.EnsureOwnedAsync(
@@ -233,7 +305,8 @@ namespace NewWords.Api.Tests.Services
             (await act.Should().ThrowAsync<BusinessException>())
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
-                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<string?>()), Times.Never);
             _entitlementMock.Verify(e => e.GetStatusAsync(It.IsAny<int>()), Times.Never);
         }
 

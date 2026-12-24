@@ -65,7 +65,8 @@ namespace NewWords.Api.Services.AppleAppStore
                 userId,
                 premiumExpiresAtSeconds,
                 EntitlementConstants.AppleStore,
-                transaction.OriginalTransactionId);
+                transaction.OriginalTransactionId,
+                transaction.ProductId);
 
             return await entitlementService.GetStatusAsync(userId);
         }
