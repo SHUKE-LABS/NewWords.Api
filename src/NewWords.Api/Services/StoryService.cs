@@ -26,6 +26,8 @@ namespace NewWords.Api.Services
         IStoryGenerationRateLimiter generationRateLimiter)
         : IStoryService
     {
+        private const string WordSeparator = ", ";
+
         public async Task<PageData<StoryDto>> GetUserStoriesAsync(int userId, int pageSize, int pageNumber)
         {
             RefAsync<int> totalCount = 0;
@@ -559,7 +561,7 @@ namespace NewWords.Api.Services
             }
 
             // Group words into batches for multiple stories
-            var wordBatches = CreateWordBatches(words, StoryConstants.MaxWordsPerStory);
+            var wordBatches = CreateWordBatches(words);
 
             logger.LogInformation($"Generating {wordBatches.Count} stories for user {userId} with {words.Count} words");
 
@@ -575,7 +577,7 @@ namespace NewWords.Api.Services
                         continue;
                     }
 
-                    var wordListString = string.Join(", ", wordBatch);
+                    var wordListString = string.Join(WordSeparator, wordBatch);
                     var reusableStory = await FindReusableStoryAsync(
                         userId,
                         learningLanguage,
@@ -676,14 +678,31 @@ namespace NewWords.Api.Services
             return (generatedStories, handledWordCount);
         }
 
-        private static List<List<string>> CreateWordBatches(List<string> words, int maxWordsPerBatch)
+        /// <summary>
+        /// Splits the words, in order, into one batch per story. A batch ends at
+        /// <see cref="StoryConstants.MaxWordsPerStory"/> words, or earlier if the next word would make
+        /// the joined text longer than <see cref="StoryConstants.MaxStoryWordsLength"/>.
+        /// </summary>
+        private static List<List<string>> CreateWordBatches(List<string> words)
         {
             var batches = new List<List<string>>();
+            var joinedLength = 0;
 
-            for (int i = 0; i < words.Count; i += maxWordsPerBatch)
+            foreach (var word in words)
             {
-                var batch = words.Skip(i).Take(maxWordsPerBatch).ToList();
-                batches.Add(batch);
+                var lengthWithWord = joinedLength + WordSeparator.Length + word.Length;
+                if (batches.Count == 0 ||
+                    batches[^1].Count == StoryConstants.MaxWordsPerStory ||
+                    lengthWithWord > StoryConstants.MaxStoryWordsLength)
+                {
+                    batches.Add([word]);
+                    joinedLength = word.Length;
+                }
+                else
+                {
+                    batches[^1].Add(word);
+                    joinedLength = lengthWithWord;
+                }
             }
 
             return batches;
@@ -805,7 +824,7 @@ namespace NewWords.Api.Services
 
         private static string NormalizeStoryWords(string storyWords)
         {
-            return string.Join(", ", NormalizeWordBatch(storyWords.Split(',')));
+            return string.Join(WordSeparator, NormalizeWordBatch(storyWords.Split(',')));
         }
 
         private async Task SaveStoryWordsAsync(long storyId, List<NewWord> words)

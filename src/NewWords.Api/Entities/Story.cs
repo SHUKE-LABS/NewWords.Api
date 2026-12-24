@@ -1,3 +1,4 @@
+using NewWords.Api.Constants;
 using SqlSugar;
 
 namespace NewWords.Api.Entities
@@ -29,7 +30,7 @@ namespace NewWords.Api.Entities
         /// <summary>
         /// Comma-separated list of vocabulary words used in the story for fast display.
         /// </summary>
-        [SugarColumn(IsNullable = false, Length = 1024)]
+        [SugarColumn(IsNullable = false, Length = StoryConstants.MaxStoryWordsLength)]
         public string StoryWords { get; set; } = string.Empty;
 
         /// <summary>

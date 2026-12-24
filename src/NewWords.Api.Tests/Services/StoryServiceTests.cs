@@ -638,6 +638,54 @@ public class StoryServiceTests
     }
 
     [Fact]
+    public async Task GenerateMultipleStoriesForUserAsync_LongWords_AreSplitToFitTheStoryWordsColumn()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 10);
+        db.Ado.ExecuteCommand($"UPDATE WordCollection SET WordText = WordText || '{new string('x', 249)}'");
+        List<string> words = db.Queryable<WordCollection>().Select(word => word.WordText).ToList();
+        words.Should().HaveCount(10).And.OnlyContain(word => word.Length == 255);
+        StoryService service = CreateGenerationService(db, new List<string>(), _ => true);
+
+        List<Story> stories = await service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
+
+        stories.Should().HaveCountGreaterThan(1).And.OnlyContain(story => story.StoryWords.Length <= 1024);
+        stories.SelectMany(story => story.StoryWords.Split(", ")).Should().BeEquivalentTo(words);
+    }
+
+    [Fact]
+    public async Task GenerateMultipleStoriesForUserAsync_ShortWords_AreSplitByCount()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 25);
+        StoryService service = CreateGenerationService(db, new List<string>(), _ => true);
+
+        List<Story> stories = await service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
+
+        stories.Select(story => story.StoryWords.Split(", ").Length).Should().Equal(10, 10, 5);
+    }
+
+    [Theory]
+    [InlineData(254, 1)] // 1024 characters when joined
+    [InlineData(255, 2)] // 1025 characters when joined
+    public async Task GenerateStoryWithWordsAsync_SplitsOnlyWhenTheJoinedWordsExceedTheColumn(
+        int lastWordLength, int expectedStories)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 0);
+        StoryService service = CreateGenerationService(db, new List<string>(), _ => true);
+        List<string> words = new()
+        {
+            new string('a', 255), new string('b', 255), new string('c', 254), new string('d', lastWordLength)
+        };
+
+        List<Story> stories = await service.GenerateStoryWithWordsAsync(CurrentUserId, words);
+
+        stories.Should().HaveCount(expectedStories);
+        stories.Should().OnlyContain(story => story.StoryWords.Length <= 1024);
+    }
+
+    [Fact]
     public async Task GenerateStoryWithWordsAsync_WhenFirstBatchFails_DoesNotTryTheNextBatch()
     {
         using SqlSugarClient db = CreateDatabase();
