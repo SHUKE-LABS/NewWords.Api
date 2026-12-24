@@ -1,7 +1,7 @@
 # Database: NewWords Table: UserStoryProgress
 
 How far a user's words in one learning language have been used for stories. No
-row means that none have been used. Stories from custom words do not change it.
+row, or 0, means that none have been used. Stories from custom words do not change it.
 
  Field                 | Type        | Null | Default | Comment
 -----------------------|-------------|------|---------|---------

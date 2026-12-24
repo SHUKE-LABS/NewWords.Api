@@ -4,7 +4,7 @@ namespace NewWords.Api.Entities
 {
     /// <summary>
     /// How far a user's words in one learning language have been used for stories.
-    /// No row means that none have been used.
+    /// No row, or 0, means that none have been used.
     /// </summary>
     [SugarTable("UserStoryProgress")]
     public class UserStoryProgress

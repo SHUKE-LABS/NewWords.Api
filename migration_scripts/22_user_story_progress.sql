@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS UserStoryProgress (
 
 -- One row per user and language: when the newest word used in a story was added. Stories from custom
 -- words have no StoryWords rows. A word added again after its story counts as new. WordCollection has
--- no language, so a story in another language is ignored when the user has the word in that language too.
+-- no language, so a story in another language is ignored if the user already had the word in that language.
 INSERT INTO UserStoryProgress (UserId, LearningLanguage, LastStoryGenerationAt)
 SELECT uw.UserId, we.LearningLanguage, MAX(uw.CreatedAt)
 FROM UserWords AS uw
@@ -32,6 +32,7 @@ WHERE existing.UserId IS NULL
            FROM UserWords AS other
            INNER JOIN WordExplanations AS otherWe ON otherWe.Id = other.WordExplanationId
            WHERE other.UserId = uw.UserId
+             AND other.CreatedAt <= s.CreatedAt
              AND otherWe.WordCollectionId = we.WordCollectionId
              AND otherWe.LearningLanguage = s.LearningLanguage))
 GROUP BY uw.UserId, we.LearningLanguage;

@@ -75,6 +75,19 @@ public class UserStoryProgressMigrationTests
     }
 
     [Fact]
+    public void Seed_WordAddedInTheStoryLanguageAfterTheStory_StillCountsForTheLanguageOfTheUsedWord()
+    {
+        using var db = CreateDatabase();
+        AddWord(db, userId: 1, wordId: 1, "de", addedAt: 100);
+        AddStory(db, userId: 1, "fr", createdAt: 150, 1);
+        AddWord(db, userId: 1, wordId: 1, "fr", addedAt: 200);
+
+        Seed(db);
+
+        ReadProgress(db).Should().Equal("1 de 100");
+    }
+
+    [Fact]
     public void Seed_WordAddedAgainAfterItsStory_KeepsTheTimeOfTheUsedOne()
     {
         using var db = CreateDatabase();
