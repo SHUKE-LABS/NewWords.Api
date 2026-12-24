@@ -8,11 +8,12 @@ namespace NewWords.Api.Services.AppleAppStore
     /// <summary>
     /// Verifies an Apple transaction and grants premium (issue #38). Verification I/O lives behind
     /// <see cref="IAppleTransactionVerifier"/>; this class owns the active-subscription decision
-    /// and the entitlement upsert, and is fully unit-tested via the mocked verifier.
+    /// and the entitlement grant, and is fully unit-tested via mocked verification seams.
     /// </summary>
     public class AppStoreService(
         IAppleTransactionVerifier verifier,
-        IEntitlementService entitlementService)
+        IEntitlementService entitlementService,
+        IStorePurchaseBindingService purchaseBindingService)
         : IAppStoreService
     {
         public async Task<EntitlementStatusDto> VerifyAndGrantAsync(int userId, string transactionId)
@@ -44,6 +45,17 @@ namespace NewWords.Api.Services.AppleAppStore
                 // Expired or revoked/refunded: grant nothing.
                 throw new BusinessException(
                     "The Apple subscription is not active.",
+                    EntitlementConstants.AppleVerificationFailedErrorCode);
+            }
+
+            var ownsPurchase = await purchaseBindingService.EnsureOwnedAsync(
+                EntitlementConstants.AppleStore,
+                transaction.OriginalTransactionId,
+                userId);
+            if (!ownsPurchase)
+            {
+                throw new BusinessException(
+                    "The Apple subscription belongs to another account.",
                     EntitlementConstants.AppleVerificationFailedErrorCode);
             }
 
