@@ -41,7 +41,11 @@ namespace NewWords.Api.Services.interfaces
         /// <param name="userId">User ID</param>
         /// <param name="customWords">Optional custom word list. If null, uses recent vocabulary.</param>
         /// <param name="learningLanguage">Optional learning language. If null, uses user's current language.</param>
-        /// <returns>List of generated stories</returns>
+        /// <returns>List of generated stories; empty if there were no usable words</returns>
+        /// <exception cref="NewWords.Api.Exceptions.BusinessException">
+        /// Words were available but no story could be made, e.g. the AI provider failed.
+        /// Recent words stay available for the next call.
+        /// </exception>
         Task<List<Story>> GenerateStoryWithWordsAsync(int userId, List<string>? customWords = null, string? learningLanguage = null);
 
         /// <summary>
@@ -49,7 +53,10 @@ namespace NewWords.Api.Services.interfaces
         /// Each story contains up to MaxWordsPerStory words.
         /// </summary>
         /// <param name="userId">User ID</param>
-        /// <returns>List of generated stories</returns>
+        /// <returns>
+        /// List of generated stories; empty if there were too few new words or generation failed.
+        /// Words that did not get a story stay available for the next call.
+        /// </returns>
         Task<List<Story>> GenerateMultipleStoriesForUserAsync(int userId);
 
         /// <summary>

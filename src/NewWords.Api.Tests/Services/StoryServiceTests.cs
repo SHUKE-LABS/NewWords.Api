@@ -9,9 +9,12 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using NewWords.Api.Controllers;
 using NewWords.Api.Entities;
+using NewWords.Api.Exceptions;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
+using NewWords.Api.Services.interfaces;
 using SqlSugar;
 using Xunit;
 
@@ -20,6 +23,7 @@ namespace NewWords.Api.Tests.Services;
 public class StoryServiceTests
 {
     private const int CurrentUserId = 7;
+    private const string ProviderFailureMessage = "Could not generate a story right now. Please try again.";
 
     [Fact]
     public async Task GetStorySquareAsync_FiltersByCurrentLanguageAndPreservesCountOrderAndPaging()
@@ -565,6 +569,205 @@ public class StoryServiceTests
             Times.Once);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1L)]
+    public async Task GenerateStoryWithWordsAsync_WhenProviderFails_KeepsWordsForTheNextCall(long? previous)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7, previous);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, request => request > 1);
+
+        Func<Task> failingCall = () => service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        await failingCall.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
+        ReadLastStoryGenerationAt(db).Should().Be(previous);
+
+        List<Story> stories = await service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        stories.Should().ContainSingle();
+        requests.Should().HaveCount(2);
+        requests[1].Should().Be(requests[0]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1L)]
+    public async Task GenerateMultipleStoriesForUserAsync_WhenProviderFails_KeepsWordsForTheNextCall(long? previous)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7, previous);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, request => request > 1);
+
+        (await service.GenerateMultipleStoriesForUserAsync(CurrentUserId)).Should().BeEmpty();
+        ReadLastStoryGenerationAt(db).Should().Be(previous);
+
+        List<Story> stories = await service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
+
+        stories.Should().ContainSingle();
+        requests.Should().HaveCount(2);
+        requests[1].Should().Be(requests[0]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GenerateStories_WhenSecondBatchFails_NextCallUsesOnlyTheRemainingWords(bool manual)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 15);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, request => request != 2);
+        Func<Task<List<Story>>> generate = manual
+            ? () => service.GenerateStoryWithWordsAsync(CurrentUserId)
+            : () => service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
+
+        (await generate()).Should().ContainSingle();
+        (await generate()).Should().ContainSingle();
+
+        requests.Should().Equal(
+            "word01, word02, word03, word04, word05, word06, word07, word08, word09, word10",
+            "word11, word12, word13, word14, word15",
+            "word11, word12, word13, word14, word15");
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_WhenFirstBatchFails_DoesNotTryTheNextBatch()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 15);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, request => request != 1);
+
+        Func<Task> act = () => service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        await act.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
+        requests.Should().ContainSingle();
+        ReadLastStoryGenerationAt(db).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_WordWithTwoExplanations_IsNotReusedAfterAPartialFailure()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 15);
+        // word03 is added again, with another explanation, between word12 and word13.
+        db.Ado.ExecuteCommand($"""
+            INSERT INTO WordExplanations (
+                Id, WordCollectionId, WordText, LearningLanguage, ExplanationLanguage,
+                MarkdownExplanation, CreatedAt)
+            VALUES (99, 3, 'word03', 'es', 'en', 'definition', 125);
+            INSERT INTO UserWords (
+                Id, UserId, WordCollectionId, WordExplanationId, Status, CreatedAt, UpdatedAt)
+            VALUES (99, {CurrentUserId}, 3, 99, 0, 125, 125);
+            """);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, request => request != 2);
+
+        await service.GenerateStoryWithWordsAsync(CurrentUserId);
+        await service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        requests.Should().Equal(
+            "word01, word02, word04, word05, word06, word07, word08, word09, word10, word11",
+            "word03, word12, word13, word14, word15",
+            "word03, word12, word13, word14, word15");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GenerateStories_AfterFullSuccess_FindsNoEligibleWords(bool manual)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, _ => true);
+        Func<Task<List<Story>>> generate = manual
+            ? () => service.GenerateStoryWithWordsAsync(CurrentUserId)
+            : () => service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
+
+        (await generate()).Should().ContainSingle();
+        (await generate()).Should().BeEmpty();
+
+        requests.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GenerateMultipleStoriesForUserAsync_KeepsUserChangesMadeDuringGeneration(bool providerWorks)
+    {
+        const long newerGenerationAt = 99_999_999_999;
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7);
+        StoryService service = CreateGenerationService(db, new List<string>(), _ =>
+        {
+            db.Ado.ExecuteCommand($"""
+                UPDATE Users SET CurrentLearningLanguage = 'fr', LastStoryGenerationAt = {newerGenerationAt}
+                WHERE Id = {CurrentUserId}
+                """);
+            return providerWorks;
+        });
+
+        await service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
+
+        User user = db.Queryable<User>().Single(u => u.Id == CurrentUserId);
+        user.CurrentLearningLanguage.Should().Be("fr");
+        user.LastStoryGenerationAt.Should().Be(newerGenerationAt);
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_WhenOnlyTheLanguageChangesDuringAFailure_RestoresAndKeepsTheLanguage()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7, 1);
+        StoryService service = CreateGenerationService(db, new List<string>(), _ =>
+        {
+            db.Ado.ExecuteCommand($"UPDATE Users SET CurrentLearningLanguage = 'fr' WHERE Id = {CurrentUserId}");
+            return false;
+        });
+
+        Func<Task> act = () => service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        await act.Should().ThrowAsync<BusinessException>();
+        User user = db.Queryable<User>().Single(u => u.Id == CurrentUserId);
+        user.CurrentLearningLanguage.Should().Be("fr");
+        user.LastStoryGenerationAt.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_WhenCustomWordsFail_LeavesLastStoryGenerationAtAlone()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7, 1);
+        StoryService service = CreateGenerationService(db, new List<string>(), _ => false);
+
+        Func<Task> act = () => service.GenerateStoryWithWordsAsync(CurrentUserId, new List<string> { "hola" });
+
+        await act.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
+        ReadLastStoryGenerationAt(db).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(7, ProviderFailureMessage)]
+    [InlineData(0, "Unable to generate stories. Please ensure you have recent vocabulary words or provide custom words.")]
+    public async Task Generate_TellsProviderFailureFromMissingWords(int wordCount, string expectedMessage)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, wordCount);
+        Mock<ICurrentUser> currentUser = new();
+        currentUser.SetupGet(user => user.Id).Returns(CurrentUserId);
+        StoriesController controller = new(
+            CreateGenerationService(db, new List<string>(), _ => false),
+            currentUser.Object);
+
+        Func<Task> act = () => controller.Generate();
+
+        await act.Should().ThrowAsync<BusinessException>().WithMessage(expectedMessage);
+    }
+
     [Fact]
     public async Task GetUserStoriesAndFavoritesAsync_ReturnEveryLanguage()
     {
@@ -613,7 +816,7 @@ public class StoryServiceTests
     {
         return new StoryService(
             db,
-            Mock.Of<IUserRepository>(),
+            new UserRepository(db),
             languageService,
             configurationService,
             logger ?? NullLogger<StoryService>.Instance,
@@ -621,6 +824,56 @@ public class StoryServiceTests
             storyWordRepository ?? Mock.Of<IRepositoryBase<StoryWord>>(),
             Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
             Mock.Of<IRepositoryBase<UserStoryRead>>());
+    }
+
+    /// <summary>
+    /// Creates a service whose AI provider records each word list in <paramref name="requests"/> and
+    /// succeeds when <paramref name="succeeds"/> returns true for the 1-based request number.
+    /// </summary>
+    private static StoryService CreateGenerationService(
+        SqlSugarClient db,
+        List<string> requests,
+        Func<int, bool> succeeds)
+    {
+        Mock<ILanguageService> languageService = new();
+        languageService
+            .Setup(service => service.GetStoryWithFallbackAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()))
+            .ReturnsAsync((string words, string _, string _) =>
+            {
+                requests.Add(words);
+                return succeeds(requests.Count)
+                    ? new StoryResult { IsSuccess = true, Content = "Generated story", ModelName = "gpt-6-luna" }
+                    : new StoryResult { IsSuccess = false, ErrorMessage = "provider down" };
+            });
+        return CreateGenerationService(
+            db,
+            languageService.Object,
+            CreateStoryConfigurationService().Object,
+            Mock.Of<IRepositoryBase<Story>>());
+    }
+
+    /// <summary>
+    /// Inserts the user and words "word01", "word02", ... added at 10, 20, ...
+    /// </summary>
+    private static void InsertNewWords(SqlSugarClient db, int count, long? lastStoryGenerationAt = null)
+    {
+        InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
+        InsertAdditionalStoryGenerationWords(
+            db, "zh-CN", "es", Enumerable.Range(2, Math.Max(count - 1, 0)).Select(id => $"word{id:00}").ToList());
+        db.Ado.ExecuteCommand($"""
+            UPDATE WordCollection SET WordText = 'word01' WHERE Id = 1;
+            UPDATE UserWords SET CreatedAt = Id * 10;
+            DELETE FROM UserWords WHERE Id > {count};
+            UPDATE Users SET LastStoryGenerationAt = {lastStoryGenerationAt?.ToString() ?? "NULL"};
+            """);
+    }
+
+    private static long? ReadLastStoryGenerationAt(SqlSugarClient db)
+    {
+        return db.Queryable<User>().Single(user => user.Id == CurrentUserId).LastStoryGenerationAt;
     }
 
     private static void InsertAdditionalStoryGenerationWords(
