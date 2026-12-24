@@ -143,6 +143,13 @@ explicit external-login pairs, and successful language updates set the flag expl
 accounts created without a complete pair remain incomplete. The migration is idempotent and is
 applied before the service restart.
 
+### 16: Store Purchase Binding
+This migration creates `StorePurchaseBinding`, which records the account that first verifies a
+store purchase identity. `Store` + `OriginalTransactionId` has a unique index, so concurrent
+verification requests can grant a purchase to only one account; `UserId` has a lookup index for
+account deletion. Existing manual `UserEntitlements` rows need no backfill. The migration is
+idempotent and is applied before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

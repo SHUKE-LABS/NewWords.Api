@@ -39,6 +39,8 @@ public static class ServiceExtensions
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddSingleton<IEntitlementService, EntitlementService>();
+        services.AddSingleton<IStorePurchaseBindingRepository, StorePurchaseBindingRepository>();
+        services.AddSingleton<IStorePurchaseBindingService, StorePurchaseBindingService>();
         services.AddSingleton<IAppStoreTransactionClient, AppStoreTransactionClient>();
         services.AddSingleton<IAppleTransactionVerifier, AppleTransactionVerifier>();
         services.AddSingleton<IAppStoreService, AppStoreService>();

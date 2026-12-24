@@ -19,12 +19,26 @@ namespace NewWords.Api.Tests.Services
     {
         private readonly Mock<IAppleTransactionVerifier> _verifierMock = new();
         private readonly Mock<IEntitlementService> _entitlementMock = new();
+        private readonly Mock<IStorePurchaseBindingService> _purchaseBindingMock = new();
 
         private const int UserId = 42;
         private const string TransactionId = "txn-123";
         private const string OriginalTransactionId = "orig-999";
 
-        private AppStoreService CreateService() => new(_verifierMock.Object, _entitlementMock.Object);
+        private AppStoreService CreateService(IAppleTransactionVerifier? verifier = null)
+        {
+            _purchaseBindingMock
+                .Setup(binding => binding.EnsureOwnedAsync(
+                    EntitlementConstants.AppleStore,
+                    OriginalTransactionId,
+                    UserId))
+                .ReturnsAsync(true);
+
+            return new(
+                verifier ?? _verifierMock.Object,
+                _entitlementMock.Object,
+                _purchaseBindingMock.Object);
+        }
 
         private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
@@ -43,6 +57,10 @@ namespace NewWords.Api.Tests.Services
             var result = await service.VerifyAndGrantAsync(UserId, TransactionId);
 
             result.Should().BeSameAs(expectedStatus);
+            _purchaseBindingMock.Verify(binding => binding.EnsureOwnedAsync(
+                EntitlementConstants.AppleStore,
+                OriginalTransactionId,
+                UserId), Times.Once);
             _entitlementMock.Verify(e => e.UpsertAsync(
                 UserId,
                 expiresMs / 1000,                       // stored as UNIX seconds
@@ -73,8 +91,7 @@ namespace NewWords.Api.Tests.Services
             var expectedStatus = new EntitlementStatusDto { Plan = "premium" };
             _entitlementMock.Setup(e => e.GetStatusAsync(UserId)).ReturnsAsync(expectedStatus);
 
-            var result = await new AppStoreService(verifier, _entitlementMock.Object)
-                .VerifyAndGrantAsync(UserId, TransactionId);
+            var result = await CreateService(verifier).VerifyAndGrantAsync(UserId, TransactionId);
 
             result.Should().BeSameAs(expectedStatus);
             _entitlementMock.Verify(e => e.UpsertAsync(
@@ -99,6 +116,8 @@ namespace NewWords.Api.Tests.Services
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
                 It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+            _purchaseBindingMock.Verify(binding => binding.EnsureOwnedAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
         }
 
         [Fact]
@@ -115,6 +134,8 @@ namespace NewWords.Api.Tests.Services
                 .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
             _entitlementMock.Verify(e => e.UpsertAsync(
                 It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+            _purchaseBindingMock.Verify(binding => binding.EnsureOwnedAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
         }
 
         [Fact]
@@ -146,7 +167,7 @@ namespace NewWords.Api.Tests.Services
                 new ConfigurationBuilder().Build(),
                 logger);
 
-            var service = new AppStoreService(verifier, _entitlementMock.Object);
+            var service = CreateService(verifier);
             var act = () => service.VerifyAndGrantAsync(UserId, TransactionId);
 
             (await act.Should().ThrowAsync<BusinessException>())
@@ -193,6 +214,27 @@ namespace NewWords.Api.Tests.Services
             _entitlementMock.Verify(e => e.UpsertAsync(
                 UserId, expiresMs / 1000, EntitlementConstants.AppleStore, OriginalTransactionId), Times.Once);
             _entitlementMock.Verify(e => e.GetStatusAsync(UserId), Times.Once);
+        }
+
+        [Fact]
+        public async Task VerifyAndGrant_PurchaseOwnedByAnotherAccount_RejectsWithoutChangingEntitlement()
+        {
+            var expiresMs = NowMs() + 30L * 24 * 60 * 60 * 1000;
+            SetupVerified(new AppleVerifiedTransaction(OriginalTransactionId, "premium.monthly", expiresMs, 0));
+            var service = CreateService();
+            _purchaseBindingMock
+                .Setup(binding => binding.EnsureOwnedAsync(
+                    EntitlementConstants.AppleStore,
+                    OriginalTransactionId,
+                    UserId))
+                .ReturnsAsync(false);
+            var act = () => service.VerifyAndGrantAsync(UserId, TransactionId);
+
+            (await act.Should().ThrowAsync<BusinessException>())
+                .Which.ErrorCode.Should().Be(EntitlementConstants.AppleVerificationFailedErrorCode);
+            _entitlementMock.Verify(e => e.UpsertAsync(
+                It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
+            _entitlementMock.Verify(e => e.GetStatusAsync(It.IsAny<int>()), Times.Never);
         }
 
         private sealed class RecordingLogger : ILogger<AppleTransactionVerifier>

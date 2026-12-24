@@ -4,8 +4,8 @@ namespace NewWords.Api.Services.interfaces
 {
     /// <summary>
     /// Server-side subscription entitlement (issue #37). Authoritative premium check, the
-    /// configurable free-word cap, the status read path, and an upsert seam the store-receipt
-    /// verification ticket will call.
+    /// configurable free-word cap, the status read path, and an upsert seam used after
+    /// store-receipt verification and purchase binding.
     /// </summary>
     public interface IEntitlementService
     {
@@ -27,8 +27,8 @@ namespace NewWords.Api.Services.interfaces
         Task<EntitlementStatusDto> GetStatusAsync(int userId);
 
         /// <summary>
-        /// Insert or update the user's entitlement row. Called by the store-receipt verification
-        /// ticket once a purchase is validated; verification itself is out of scope here.
+        /// Insert or extend the user's entitlement row after a purchase is validated. An older
+        /// receipt never shortens an existing expiry or replaces the row's metadata.
         /// </summary>
         Task UpsertAsync(int userId, long? premiumExpiresAt, string? store, string? originalTransactionId);
     }

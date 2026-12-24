@@ -26,6 +26,7 @@ public class AccountDeletionServiceTests
     private readonly Mock<IRepositoryBase<QueryHistory>> _queryHistoryRepository = new();
     private readonly Mock<IUserWordRepository> _userWordRepository = new();
     private readonly Mock<IRepositoryBase<UserEntitlement>> _entitlementRepository = new();
+    private readonly Mock<IRepositoryBase<StorePurchaseBinding>> _purchaseBindingRepository = new();
     private readonly Mock<IRepositoryBase<EmailVerificationToken>> _emailVerificationTokenRepository = new();
     private readonly Mock<IRepositoryBase<UserExternalLogin>> _userExternalLoginRepository = new();
     private readonly Mock<IStoryRepository> _storyRepository = new();
@@ -47,6 +48,7 @@ public class AccountDeletionServiceTests
         SetupDelete(_settingsRepository);
         SetupDelete(_queryHistoryRepository);
         SetupDelete(_entitlementRepository);
+        SetupDelete(_purchaseBindingRepository);
         SetupDelete(_emailVerificationTokenRepository);
         SetupDelete(_userExternalLoginRepository);
         SetupDelete(_storyWordRepository);
@@ -134,6 +136,8 @@ public class AccountDeletionServiceTests
             It.IsAny<Expression<Func<QueryHistory, bool>>>()), Times.Once);
         _entitlementRepository.Verify(repository => repository.DeleteAsync(
             It.IsAny<Expression<Func<UserEntitlement, bool>>>()), Times.Once);
+        _purchaseBindingRepository.Verify(repository => repository.DeleteAsync(
+            It.IsAny<Expression<Func<StorePurchaseBinding, bool>>>()), Times.Once);
         _emailVerificationTokenRepository.Verify(repository => repository.DeleteAsync(
             It.IsAny<Expression<Func<EmailVerificationToken, bool>>>()), Times.Once);
         _userExternalLoginRepository.Verify(repository => repository.DeleteAsync(
@@ -440,6 +444,7 @@ public class AccountDeletionServiceTests
             _queryHistoryRepository.Object,
             _userWordRepository.Object,
             _entitlementRepository.Object,
+            _purchaseBindingRepository.Object,
             _emailVerificationTokenRepository.Object,
             _userExternalLoginRepository.Object,
             _storyRepository.Object,

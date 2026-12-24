@@ -177,5 +177,57 @@ namespace NewWords.Api.Tests.Services
             _entitlementRepoMock.Verify(r => r.UpdateAsync(existing), Times.Once);
             _entitlementRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserEntitlement>()), Times.Never);
         }
+
+        [Fact]
+        public async Task UpsertAsync_ExistingLaterExpiry_LeavesTheRowUnchanged()
+        {
+            var laterExpiry = Now() + 7200;
+            var existing = new UserEntitlement
+            {
+                Id = 9,
+                UserId = 1,
+                PremiumExpiresAt = laterExpiry,
+                Store = "manual",
+                OriginalTransactionId = null,
+                CreatedAt = 111,
+                UpdatedAt = 222
+            };
+            SetupEntitlement(existing);
+            var service = CreateService();
+
+            await service.UpsertAsync(1, laterExpiry - 1, "appstore", "txn-old");
+
+            existing.PremiumExpiresAt.Should().Be(laterExpiry);
+            existing.Store.Should().Be("manual");
+            existing.OriginalTransactionId.Should().BeNull();
+            existing.UpdatedAt.Should().Be(222);
+            _entitlementRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserEntitlement>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task UpsertAsync_ExistingExpiry_ExtendsOnlyWithLaterReceipt()
+        {
+            var existing = new UserEntitlement
+            {
+                Id = 9,
+                UserId = 1,
+                PremiumExpiresAt = Now() + 3600,
+                Store = "appstore",
+                OriginalTransactionId = "txn-1",
+                CreatedAt = 111,
+                UpdatedAt = 111
+            };
+            SetupEntitlement(existing);
+            _entitlementRepoMock.Setup(r => r.UpdateAsync(existing)).ReturnsAsync(true);
+            var service = CreateService();
+            var laterExpiry = Now() + 7200;
+
+            await service.UpsertAsync(1, laterExpiry, "appstore", "txn-1");
+
+            existing.PremiumExpiresAt.Should().Be(laterExpiry);
+            existing.Store.Should().Be("appstore");
+            existing.OriginalTransactionId.Should().Be("txn-1");
+            _entitlementRepoMock.Verify(r => r.UpdateAsync(existing), Times.Once);
+        }
     }
 }

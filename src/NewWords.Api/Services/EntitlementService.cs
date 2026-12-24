@@ -65,6 +65,15 @@ namespace NewWords.Api.Services
                 return;
             }
 
+            // A stale receipt must never reduce an existing manual grant or newer renewal. Leave
+            // the complete row untouched so its original store metadata remains authoritative.
+            if (!premiumExpiresAt.HasValue
+                || existing.PremiumExpiresAt.HasValue
+                    && existing.PremiumExpiresAt.Value >= premiumExpiresAt.Value)
+            {
+                return;
+            }
+
             existing.PremiumExpiresAt = premiumExpiresAt;
             existing.Store = store;
             existing.OriginalTransactionId = originalTransactionId;
