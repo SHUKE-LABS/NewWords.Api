@@ -80,7 +80,7 @@ compose Redis/Seq connections:
 `E6420_SHARED_DEV_DB_PASSWORD` is a placeholder only. Get the real shared password from the source
 documented above and keep it in the git-ignored `appsettings.Local.json` on the development machine.
 
-Email verification uses the following `EmailVerification` settings:
+Email verification and password reset use the following `EmailVerification` settings:
 
 ```json
 {
@@ -88,7 +88,8 @@ Email verification uses the following `EmailVerification` settings:
     "ApiKey": "your-resend-api-key",
     "FromAddress": "verified-sender@example.com",
     "FromName": "NewWords",
-    "VerificationUrl": "https://localhost:5001/Account/VerifyEmail"
+    "VerificationUrl": "https://localhost:5001/Account/VerifyEmail",
+    "PasswordResetUrl": "https://localhost:5001/Account/ResetPassword"
   }
 }
 ```

@@ -77,6 +77,23 @@ address are deployment settings, not repository contents.
 NewWords currently has no email-change endpoint; if one is added later, it must reset
 `emailVerified` and invalidate outstanding verification tokens.
 
+## Password reset
+
+`POST /Account/RequestPasswordReset` takes `{"email":"..."}` without a login and always gives the same
+answer, whether or not the address has an account. An account with a password gets a link that works
+once, for 1 hour; a newer link replaces older ones. A Google- or Apple-only account gets a mail that
+names its sign-in method instead. A mail that cannot be sent is only logged.
+
+The link opens `GET /Account/ResetPassword?token=...`, a small page that posts the new password (at
+least 6 characters) to the same path. A successful reset also marks the email as verified and clears
+the failed-login limit. Sessions on other devices stay valid until their token expires.
+
+Mail uses the Resend settings above, plus:
+
+- `EmailVerification:PasswordResetUrl`: absolute URL of the reset page.
+- `Auth:PasswordResetRequestLimitPerHour`: reset mails per account per rolling hour (default 3), read
+  live. Like the other hourly limits, the count is kept in memory and restarts with the service.
+
 ## Google sign-in
 
 `POST /Auth/GoogleLogin` accepts a Google ID token in `idToken` and returns the same JWT session

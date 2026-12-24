@@ -82,7 +82,8 @@
     "ApiKey": "your-resend-api-key",
     "FromAddress": "verified-sender@example.com",
     "FromName": "NewWords Local",
-    "VerificationUrl": "https://localhost:5001/Account/VerifyEmail"
+    "VerificationUrl": "https://localhost:5001/Account/VerifyEmail",
+    "PasswordResetUrl": "https://localhost:5001/Account/ResetPassword"
   },
   "Testing": {
     "GooglePlayTestMode": true,

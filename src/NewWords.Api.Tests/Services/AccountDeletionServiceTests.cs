@@ -28,6 +28,7 @@ public class AccountDeletionServiceTests
     private readonly Mock<IRepositoryBase<UserEntitlement>> _entitlementRepository = new();
     private readonly Mock<IRepositoryBase<StorePurchaseBinding>> _purchaseBindingRepository = new();
     private readonly Mock<IRepositoryBase<EmailVerificationToken>> _emailVerificationTokenRepository = new();
+    private readonly Mock<IRepositoryBase<PasswordResetToken>> _passwordResetTokenRepository = new();
     private readonly Mock<IRepositoryBase<UserExternalLogin>> _userExternalLoginRepository = new();
     private readonly Mock<IStoryRepository> _storyRepository = new();
     private readonly Mock<IRepositoryBase<StoryWord>> _storyWordRepository = new();
@@ -51,6 +52,7 @@ public class AccountDeletionServiceTests
         SetupDelete(_entitlementRepository);
         SetupDelete(_purchaseBindingRepository);
         SetupDelete(_emailVerificationTokenRepository);
+        SetupDelete(_passwordResetTokenRepository);
         SetupDelete(_userExternalLoginRepository);
         SetupDelete(_storyWordRepository);
         SetupDelete(_favoriteRepository);
@@ -147,6 +149,10 @@ public class AccountDeletionServiceTests
             It.IsAny<Expression<Func<StorePurchaseBinding, bool>>>()), Times.Once);
         _emailVerificationTokenRepository.Verify(repository => repository.DeleteAsync(
             It.IsAny<Expression<Func<EmailVerificationToken, bool>>>()), Times.Once);
+        _passwordResetTokenRepository.Verify(repository => repository.DeleteAsync(
+            It.Is<Expression<Func<PasswordResetToken, bool>>>(predicate =>
+                predicate.Compile()(new PasswordResetToken { UserId = DeletedUserId }) &&
+                !predicate.Compile()(new PasswordResetToken { UserId = DeletedUserId + 1 }))), Times.Once);
         _userExternalLoginRepository.Verify(repository => repository.DeleteAsync(
             It.IsAny<Expression<Func<UserExternalLogin, bool>>>()), Times.Once);
         _userRepository.Verify(repository => repository.DeleteAsync(user), Times.Once);
@@ -456,6 +462,7 @@ public class AccountDeletionServiceTests
             _entitlementRepository.Object,
             _purchaseBindingRepository.Object,
             _emailVerificationTokenRepository.Object,
+            _passwordResetTokenRepository.Object,
             _userExternalLoginRepository.Object,
             _storyRepository.Object,
             _storyWordRepository.Object,

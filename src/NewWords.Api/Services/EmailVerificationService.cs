@@ -1,7 +1,5 @@
-using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using Api.Framework;
-using Api.Framework.Helper;
 using Microsoft.Extensions.Options;
 using NewWords.Api.Entities;
 using NewWords.Api.Exceptions;
@@ -21,7 +19,6 @@ public class EmailVerificationService(
     private const int MaxSendsPerHour = 3;
     private const long RateLimitWindowSeconds = 60 * 60;
     private const long TokenLifetimeSeconds = 24 * 60 * 60;
-    private const int TokenByteCount = 32;
 
     private readonly EmailVerificationOptions _options = options.Value;
 
@@ -47,8 +44,9 @@ public class EmailVerificationService(
             throw new BusinessException("Too many verification emails. Please try again later.");
         }
 
-        var token = Base64Url(RandomNumberGenerator.GetBytes(TokenByteCount));
-        var verificationLink = BuildVerificationLink(token);
+        var token = EmailLinkToken.Create();
+        var verificationLink = EmailLinkToken.BuildLink(
+            _options.VerificationUrl, nameof(EmailVerificationOptions.VerificationUrl), token);
         var escapedLink = HtmlEncoder.Default.Encode(verificationLink);
         var subject = "Verify your NewWords email";
         var htmlBody = $"<p>Verify your NewWords email by clicking <a href=\"{escapedLink}\">this link</a>.</p>";
@@ -59,8 +57,8 @@ public class EmailVerificationService(
         await tokenRepository.InsertAsync(new EmailVerificationToken
         {
             UserId = user.Id,
-            Email = NormalizeEmail(user.Email),
-            TokenHash = HashToken(token),
+            Email = EmailLinkToken.NormalizeEmail(user.Email),
+            TokenHash = EmailLinkToken.Hash(token),
             CreatedAt = now,
             ExpiresAt = now + TokenLifetimeSeconds,
         });
@@ -74,8 +72,9 @@ public class EmailVerificationService(
         }
 
         var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var tokenHash = EmailLinkToken.Hash(token);
         var storedToken = await tokenRepository.GetFirstOrDefaultAsync(
-            candidate => candidate.TokenHash == HashToken(token));
+            candidate => candidate.TokenHash == tokenHash);
         if (storedToken == null || storedToken.ConsumedAt != null ||
             storedToken.InvalidatedAt != null || storedToken.ExpiresAt <= now)
         {
@@ -86,8 +85,8 @@ public class EmailVerificationService(
             candidate => candidate.Id == storedToken.UserId && candidate.DeletedAt == null);
         if (user == null ||
             !string.Equals(
-                NormalizeEmail(user.Email),
-                NormalizeEmail(storedToken.Email),
+                EmailLinkToken.NormalizeEmail(user.Email),
+                EmailLinkToken.NormalizeEmail(storedToken.Email),
                 StringComparison.Ordinal))
         {
             throw InvalidToken();
@@ -109,39 +108,8 @@ public class EmailVerificationService(
             candidate => candidate.Id == user.Id && candidate.DeletedAt == null);
     }
 
-    private string BuildVerificationLink(string token)
-    {
-        if (!Uri.TryCreate(_options.VerificationUrl, UriKind.Absolute, out var baseUri) ||
-            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
-        {
-            throw new BusinessException(
-                "Email verification is not configured with an absolute VerificationUrl.");
-        }
-
-        var separator = string.IsNullOrEmpty(baseUri.Query) ? "?" : "&";
-        return $"{_options.VerificationUrl}{separator}token={Uri.EscapeDataString(token)}";
-    }
-
     private static BusinessException InvalidToken()
     {
         return new BusinessException("The email verification link is invalid or expired.");
-    }
-
-    private static string NormalizeEmail(string email)
-    {
-        return email.Trim().ToLowerInvariant();
-    }
-
-    private static string HashToken(string token)
-    {
-        return CommonHelper.CalculateSha256Hash(token);
-    }
-
-    private static string Base64Url(byte[] bytes)
-    {
-        return Convert.ToBase64String(bytes)
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
     }
 }

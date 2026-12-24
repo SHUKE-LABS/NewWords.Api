@@ -28,6 +28,7 @@ This is a .NET 8 Web API solution with a clean architecture pattern:
 - **ReviewService**: Review loop on `UserWords`: a fixed 6-level ladder, a due queue capped at 20 a day (`GET /Vocabulary/Review/Due`) and one `again`/`got_it` grade per word per user-local day (`POST /Vocabulary/Review/Grade`)
 - **LanguageService**: Handles AI-powered word explanations and language detection using configurable agents
 - **AuthService**: JWT authentication and user management
+- **PasswordResetService**: Emailed single-use reset links and the page behind them (`/Account/RequestPasswordReset`, `/Account/ResetPassword`)
 - **ConfigurationService**: Manages LLM agent configurations and provider settings
 
 ## Development Commands
@@ -72,6 +73,7 @@ Production deploy is **manually gated**, not push-triggered. A merge to `master`
 - **ExplanationRewrite**: Background rewrite of old explanations with the first explanation model; off by default, read live (settings are documented in `appsettings.json`)
 - **Vocabulary:LookupRateLimitPerHour** / **Vocabulary:AddGenerationRateLimitPerHour** / **Stories:GenerationRateLimitPerHour**: Per-user hourly limits on word lookups (default 60, error `42903`), added words that need a model call (default 60, error `42905`) and manual story generation (default 10, error `42904`), read live; adding a word that already has an explanation and the daily story job are not limited
 - **Auth:FailedLoginLimitPerHour**: Failed password logins allowed per account per rolling hour (default 10, error `42906`), read live; past the limit the password is not checked, a successful login clears the count, and Google and Apple sign-in are not limited
+- **Auth:PasswordResetRequestLimitPerHour**: Password-reset mails per account per rolling hour (default 3), read live; past the limit the answer stays the same and no mail is sent
 - **SupportedLanguages**: Array of supported language codes and names
 - **AllowedCorsOrigins**: CORS configuration for frontend integration
 - **AppStore**: Apple App Store Server API credentials for receipt verification (see below)

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using NewWords.Api.Constants;
 
 namespace NewWords.Api.Models.DTOs.Auth
 {
@@ -16,10 +17,10 @@ namespace NewWords.Api.Models.DTOs.Auth
         public string Email { get; set; } = string.Empty;
 
         /// <summary>
-        /// User's chosen password. Minimum length requirements should be enforced.
+        /// User's chosen password.
         /// </summary>
         [Required]
-        [MinLength(6)] // Example: Enforce a minimum password length
+        [MinLength(AuthConstants.MinPasswordLength)]
         public string Password { get; set; } = string.Empty;
 
         /// <summary>
