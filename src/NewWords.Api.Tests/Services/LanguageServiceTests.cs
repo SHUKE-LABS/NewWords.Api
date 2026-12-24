@@ -46,7 +46,10 @@ public class LanguageServiceTests
         };
     }
 
-    private static object Completion(string content)
+    private static object Completion(
+        string content,
+        string? refusal = null,
+        string? finishReason = null)
     {
         return new
         {
@@ -54,10 +57,73 @@ public class LanguageServiceTests
             {
                 new
                 {
-                    message = new { content }
+                    message = new { content, refusal },
+                    finish_reason = finishReason
                 }
             }
         };
+    }
+
+    private static string StructuredExplanationJson(
+        string headword = "pain",
+        string ipa = "peɪn",
+        bool includeCulture = true,
+        bool includeRunMarkup = false)
+    {
+        return JsonSerializer.Serialize(new StructuredExplanationResponse
+        {
+            Headword = headword,
+            Ipa = ipa,
+            Headings = new StructuredExplanationHeadings
+            {
+                Meanings = "Meanings",
+                Examples = "Examples",
+                Related = "Related",
+                Culture = "Culture"
+            },
+            Meanings =
+            [
+                new StructuredExplanationMeaning
+                {
+                    Title = "Core sense",
+                    Explanation =
+                    [
+                        new StructuredExplanationRun { Text = includeRunMarkup ? "Useful *English*" : "Useful English", Speak = false },
+                        new StructuredExplanationRun { Text = " pain", Speak = true },
+                        new StructuredExplanationRun { Text = " means suffering.", Speak = false }
+                    ]
+                }
+            ],
+            Examples =
+            [
+                new StructuredExplanationExample { Sentence = "I felt pain after the fall.", Translation = "跌倒后我感到疼痛。" },
+                new StructuredExplanationExample { Sentence = "The pain slowly faded.", Translation = "疼痛慢慢消退了。" }
+            ],
+            Related =
+            [
+                new StructuredExplanationRelated
+                {
+                    Term = "ache",
+                    Note = [new StructuredExplanationRun { Text = "持续的疼痛", Speak = false }],
+                    Example = "I have a dull ache."
+                },
+                new StructuredExplanationRelated
+                {
+                    Term = "hurt",
+                    Note = [new StructuredExplanationRun { Text = "表示感到疼或使其疼", Speak = false }],
+                    Example = "My knee hurts."
+                },
+                new StructuredExplanationRelated
+                {
+                    Term = "sore",
+                    Note = [new StructuredExplanationRun { Text = "常描述身体部位", Speak = false }],
+                    Example = "My throat is sore."
+                }
+            ],
+            Culture = includeCulture
+                ? [new StructuredExplanationRun { Text = "This word is common in everyday speech.", Speak = false }]
+                : []
+        });
     }
 
     private static object CompletionForOperation(string operation)
@@ -66,7 +132,7 @@ public class LanguageServiceTests
         {
             "detection" => Completion("{\"languageCode\":\"en\",\"confidenceLevel\":0.95}"),
             "story" => Completion("Generated story"),
-            "explanation" => Completion("**[[target:pain]]** means bread."),
+            "explanation" => Completion(StructuredExplanationJson()),
             _ => throw new ArgumentException($"Unknown operation: {operation}", nameof(operation))
         };
     }
@@ -184,6 +250,24 @@ public class LanguageServiceTests
             reasoning.GetProperty("exclude").GetBoolean().Should().BeTrue();
             maxTokens.GetInt32().Should().BeGreaterThan(0);
         }
+
+        if (operation == "explanation")
+        {
+            JsonElement responseFormat = body.GetProperty("response_format");
+            responseFormat.GetProperty("type").GetString().Should().Be("json_schema");
+            JsonElement jsonSchema = responseFormat.GetProperty("json_schema");
+            jsonSchema.GetProperty("strict").GetBoolean().Should().BeTrue();
+            JsonElement properties = jsonSchema.GetProperty("schema").GetProperty("properties");
+            properties.GetProperty("meanings").GetProperty("minItems").GetInt32().Should().Be(1);
+            properties.GetProperty("examples").GetProperty("minItems").GetInt32().Should().Be(2);
+            properties.GetProperty("examples").GetProperty("maxItems").GetInt32().Should().Be(4);
+            properties.GetProperty("related").GetProperty("minItems").GetInt32().Should().Be(3);
+            properties.GetProperty("related").GetProperty("maxItems").GetInt32().Should().Be(5);
+        }
+        else
+        {
+            body.TryGetProperty("response_format", out _).Should().BeFalse();
+        }
     }
 
     [Theory]
@@ -299,26 +383,23 @@ public class LanguageServiceTests
     {
         var prompt = LanguageService.BuildExplanationSystemPrompt("Chinese (Simplified)", "English");
 
-        prompt.Should().Contain("Write the whole response in Chinese (Simplified) except for English words, phrases, IPA, and example sentences.");
-        prompt.Should().Contain("The first non-empty line must be only the canonical word or phrase in bold");
-        prompt.Should().Contain("[[target:apple]]");
-        prompt.Should().Contain("Wrap every speakable learning-language word, phrase, or complete sentence");
-        prompt.Should().Contain("Do not mark IPA, glosses, translations, or native-language text");
-        prompt.Should().Contain("Only silently correct the input when it is clearly a typo");
-        prompt.Should().Contain("If the input is a phrase, idiom, or comparison like \"A vs B\"");
-        prompt.Should().Contain("Provide 2 to 4 natural English examples");
-        prompt.Should().Contain("Include a related words or phrases section with 3 to 5 relevant English items.");
-        prompt.Should().Contain("Do not omit the example sentences section or the related words section unless the input makes that impossible.");
-        prompt.Should().Contain("Input: ptofess -> first line: **[[target:profess]]**");
-        prompt.Length.Should().BeLessThan(2700);
+        prompt.Should().Contain("Write in Chinese (Simplified), except for English words, phrases and example sentences.");
+        prompt.Should().Contain("If the input is a phrase, idiom, or comparison like \"A vs B\", explain the whole phrase or comparison.");
+        prompt.Should().Contain("Silently correct the input only when it is clearly a typo of a single English word.");
+        prompt.Should().Contain("Prefer practical nuance, register and collocation over dictionary wording. No filler, no closing questions.");
+        prompt.Should().Contain("A run is a piece of prose. speak is true only for a run that is entirely English text");
+        prompt.Should().Contain("examples: 2 to 4 natural English sentences");
+        prompt.Should().Contain("related: 3 to 5 English items");
+        prompt.Should().Contain("Plain text only: no Markdown and no brackets as markers.");
+        prompt.Should().NotContain("[[target:");
     }
 
     [Fact]
-    public async Task GetMarkdownExplanationWithFallbackAsync_CleansProviderMarkdownAndRetainsPrivateSource()
+    public async Task GetMarkdownExplanationWithFallbackAsync_RendersStructuredResponseAndSpeechRanges()
     {
         using var httpTest = new HttpTest();
         var agent = CreateAgent("fixture-model");
-        httpTest.RespondWithJson(Completion("French [[target:pain]] means bread."));
+        httpTest.RespondWithJson(Completion(StructuredExplanationJson(includeCulture: false)));
         var service = CreateLanguageService(agent);
 
         var result = await service.GetMarkdownExplanationWithFallbackAsync(
@@ -327,22 +408,100 @@ public class LanguageServiceTests
             "English");
 
         result.IsSuccess.Should().BeTrue();
-        result.Markdown.Should().Be("French pain means bread.");
-        result.AnnotatedMarkdown.Should().Be("French [[target:pain]] means bread.");
-        result.SpeechRanges.Should().ContainSingle();
-        result.SpeechRanges![0].Start.Should().Be(7);
-        result.SpeechRanges[0].End.Should().Be(11);
+        result.Markdown.Should().StartWith("**pain**\n/peɪn/\n\n## Meanings\n### Core sense\n");
+        result.Markdown.Should().Contain("## Examples\n1. I felt pain after the fall.\n跌倒后我感到疼痛。");
+        result.Markdown.Should().Contain("## Related\n- **ache** 持续的疼痛\n  I have a dull ache.");
+        result.Markdown.Should().NotContain("## Culture");
+        result.AnnotatedMarkdown.Should().Contain("**[[target:pain]]**");
+        result.SpeechRanges.Should().NotBeNull();
+
+        result.SpeechRanges!
+            .Select(range => result.Markdown![range.Start..range.End])
+            .Should()
+            .BeEquivalentTo(
+                [
+                    "pain",
+                    "pain",
+                    "I felt pain after the fall.",
+                    "The pain slowly faded.",
+                    "ache",
+                    "I have a dull ache.",
+                    "hurt",
+                    "My knee hurts.",
+                    "sore",
+                    "My throat is sore."
+                ]);
     }
 
     [Fact]
-    public async Task GetMarkdownExplanationWithFallbackAsync_UsesNextProviderAfterUnrecoverableAnnotations()
+    public void RenderStructuredExplanation_SanitizesTextAndRoundTripsSpeechRanges()
+    {
+        var fixture = JsonSerializer.Deserialize<StructuredExplanationResponse>(
+            StructuredExplanationJson(includeCulture: false))!;
+        fixture.Headword = "pa**in[[ ]]";
+        fixture.Meanings![0].Explanation![0].Text = "Useful [[English]]\n";
+        fixture.Examples![0].Sentence = "**I [[felt]] pain**";
+        fixture.Related![0].Term = "ac**he";
+        fixture.Related![0].Example = "I [[have]] an ache";
+
+        var result = LanguageService.RenderStructuredExplanation(fixture);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Markdown.Should().NotContain("[[");
+        result.Markdown.Should().NotContain("]]", "clean Markdown should not contain marker syntax");
+        result.Markdown.Should().Contain("**pain**");
+        result.Markdown.Should().NotContain("*English*");
+        result.Markdown.Should().Contain("Useful English");
+        result.Markdown.Should().Contain("1. I felt pain");
+        result.AnnotatedMarkdown.Should().NotContain("[[[target:");
+        result.AnnotatedMarkdown.Should().NotContain("]]]");
+
+        var reparsed = SpeechAnnotationParser.Normalize(result.AnnotatedMarkdown!);
+        reparsed.CleanMarkdown.Should().Be(result.Markdown);
+        reparsed.SpeechRanges
+            .Select(range => (range.Start, range.End))
+            .Should()
+            .Equal(result.SpeechRanges!.Select(range => (range.Start, range.End)));
+    }
+
+    [Fact]
+    public void RenderStructuredExplanation_OmitsEmptyIpaAndCultureSections()
+    {
+        var fixture = JsonSerializer.Deserialize<StructuredExplanationResponse>(
+            StructuredExplanationJson(includeCulture: false))!;
+        fixture.Ipa = string.Empty;
+        fixture.Culture = [];
+
+        var result = LanguageService.RenderStructuredExplanation(fixture);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Markdown.Should().StartWith("**pain**\n\n## Meanings");
+        result.Markdown.Should().NotContain("//");
+        result.Markdown.Should().NotContain("## Culture");
+    }
+
+    [Theory]
+    [InlineData("invalid-json")]
+    [InlineData("refusal")]
+    [InlineData("cut-off")]
+    [InlineData("empty-headword")]
+    [InlineData("empty-meanings")]
+    [InlineData("empty-meaning-title")]
+    [InlineData("empty-meaning-runs")]
+    [InlineData("empty-sentence")]
+    [InlineData("too-few-examples")]
+    [InlineData("too-few-related")]
+    public async Task GetMarkdownExplanationWithFallbackAsync_UsesNextAgentForEveryUnusableResponse(
+        string unusableResponse)
     {
         using var httpTest = new HttpTest();
+        RecordingLogger<LanguageService> logger = new();
         var firstAgent = CreateAgent("fixture-first");
         var secondAgent = CreateAgent("fixture-second");
-        httpTest.RespondWithJson(Completion("[[target:]]"));
-        httpTest.RespondWithJson(Completion("**[[target:pain]]** means bread."));
-        var service = CreateLanguageService(firstAgent, secondAgent);
+        httpTest
+            .RespondWithJson(CreateUnusableCompletion(unusableResponse))
+            .RespondWithJson(Completion(StructuredExplanationJson()));
+        var service = CreateLanguageService(logger, firstAgent, secondAgent);
 
         var result = await service.GetMarkdownExplanationWithFallbackAsync(
             "pain",
@@ -351,17 +510,39 @@ public class LanguageServiceTests
 
         result.IsSuccess.Should().BeTrue();
         result.ModelName.Should().Be("FixtureProvider:fixture-second");
-        result.Markdown.Should().Be("**pain** means bread.");
-        result.AnnotatedMarkdown.Should().Be("**[[target:pain]]** means bread.");
-        httpTest.ShouldHaveCalled("https://provider.test/v1/chat/completions").Times(2);
+        httpTest.CallLog.Should().HaveCount(2);
+        logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning
+            && entry.Message.Contains("Structured explanation", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task GetMarkdownExplanationAsync_ReturnsCleanMarkdownWithoutAnnotationMarkers()
+    public async Task GetMarkdownExplanationWithFallbackAsync_ReturnsLastFailureWhenAllStructuredResponsesFail()
+    {
+        using var httpTest = new HttpTest();
+        var firstAgent = CreateAgent("fixture-first");
+        var secondAgent = CreateAgent("fixture-second");
+        httpTest
+            .RespondWithJson(Completion("{"))
+            .RespondWithJson(Completion("{"));
+        var service = CreateLanguageService(firstAgent, secondAgent);
+
+        var result = await service.GetMarkdownExplanationWithFallbackAsync(
+            "pain",
+            "Chinese",
+            "English");
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("invalid structured JSON");
+        httpTest.CallLog.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task GetMarkdownExplanationAsync_ReturnsRenderedCleanMarkdownWithoutAnnotationMarkers()
     {
         using var httpTest = new HttpTest();
         var agent = CreateAgent("fixture-model");
-        httpTest.RespondWithJson(Completion("**[[target:pain]]** means bread."));
+        httpTest.RespondWithJson(Completion(StructuredExplanationJson()));
         var service = CreateLanguageService(agent);
 
         var result = await service.GetMarkdownExplanationAsync(
@@ -370,8 +551,33 @@ public class LanguageServiceTests
             "English",
             "Chinese");
 
-        result.Should().Be("**pain** means bread.");
+        result.Should().StartWith("**pain**");
         result.Should().NotContain("[[target:");
+    }
+
+    private static object CreateUnusableCompletion(string responseKind)
+    {
+        return responseKind switch
+        {
+            "invalid-json" => Completion("{"),
+            "refusal" => Completion(string.Empty, "safety refusal"),
+            "cut-off" => Completion(StructuredExplanationJson(), finishReason: "length"),
+            "empty-headword" => Completion(StructuredExplanationJson(headword: string.Empty)),
+            "empty-meanings" => CompletionWithMutation(response => response.Meanings = []),
+            "empty-meaning-title" => CompletionWithMutation(response => response.Meanings![0].Title = string.Empty),
+            "empty-meaning-runs" => CompletionWithMutation(response => response.Meanings![0].Explanation = []),
+            "empty-sentence" => CompletionWithMutation(response => response.Examples![0].Sentence = string.Empty),
+            "too-few-examples" => CompletionWithMutation(response => response.Examples = response.Examples![..1].ToList()),
+            "too-few-related" => CompletionWithMutation(response => response.Related = response.Related![..2].ToList()),
+            _ => throw new ArgumentException($"Unknown response kind: {responseKind}", nameof(responseKind))
+        };
+    }
+
+    private static object CompletionWithMutation(Action<StructuredExplanationResponse> mutate)
+    {
+        var response = JsonSerializer.Deserialize<StructuredExplanationResponse>(StructuredExplanationJson())!;
+        mutate(response);
+        return Completion(JsonSerializer.Serialize(response));
     }
 
     private sealed class RecordingLogger<T> : ILogger<T>

@@ -381,6 +381,7 @@ namespace NewWords.Api.Tests.Services
 
             // Assert
             result.Id.Should().Be(100);
+            result.MarkdownExplanation.Should().Be("**apple** cached");
             result.CreatedAt.Should().BeGreaterThan(0);
             result.UpdatedAt.Should().Be(result.CreatedAt); // new user word: created == updated
             result.SpeechRanges.Should().BeNull();

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Api.Framework.Options;
 using Flurl.Http;
@@ -16,43 +17,162 @@ public class LanguageService(IConfigurationService configurationService, ILogger
     private const int ExplanationMaxCompletionTokens = 4096;
     private const int StoryMaxCompletionTokens = 2048;
     private const int LanguageDetectionMaxCompletionTokens = 100;
+    private static readonly JsonSerializerOptions StructuredExplanationJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
 
     internal static string BuildExplanationSystemPrompt(string nativeLanguageName, string learningLanguageName)
     {
         return $$"""
                  You are a multilingual language tutor with strong real-world cultural and usage knowledge.
-                 The user is a native {{nativeLanguageName}} speaker learning {{learningLanguageName}}.
-                 They may know dictionary meanings, but they need practical usage, nuance, and examples.
+                 The user is a native {{nativeLanguageName}} speaker learning {{learningLanguageName}}. They may know dictionary meanings, but they need practical usage, nuance, and examples.
 
-                 Critical rules:
-                 - Write the whole response in {{nativeLanguageName}} except for {{learningLanguageName}} words, phrases, IPA, and example sentences.
-                 - Preserve the user's intent. If the input is a phrase, idiom, or comparison like "A vs B", explain the whole phrase or comparison instead of reducing it to one word.
-                 - Only silently correct the input when it is clearly a typo of a single {{learningLanguageName}} word. Never mention the typo.
-                 - If the input is not in {{learningLanguageName}}, say what it is usually called in {{learningLanguageName}} and explain the main usage differences if there are several options.
-                 - The first non-empty line must be only the canonical word or phrase in bold, with the learning-language text marked inside the formatting, for example **[[target:apple]]** or **[[target:fathom vs understand]]**. Put nothing else on that line.
-                 - Wrap every speakable learning-language word, phrase, or complete sentence in `[[target:…]]`. Keep Markdown formatting outside the marker.
-                 - Do not mark IPA, glosses, translations, or native-language text. The markers are server-only and must not be explained to the user.
-                 - No code blocks, no XML, no introductory filler, and no closing questions.
+                 Rules:
+                 - Write in {{nativeLanguageName}}, except for {{learningLanguageName}} words, phrases and example sentences.
+                 - If the input is a phrase, idiom, or comparison like "A vs B", explain the whole phrase or comparison.
+                 - Silently correct the input only when it is clearly a typo of a single {{learningLanguageName}} word. Never mention the typo.
+                 - If the input is not in {{learningLanguageName}}, the headword is what it is usually called in {{learningLanguageName}}; explain the main differences if there are several options.
+                 - Prefer practical nuance, register and collocation over dictionary wording. No filler, no closing questions.
 
-                 Required output:
-                 - Use short markdown sections with paragraph breaks.
-                 - Include IPA when helpful.
-                 - Split clearly different meanings or senses.
-                 - Include a clear meaning/explanation section in {{nativeLanguageName}}.
-                 - Include an example sentences section for the queried word, phrase, or comparison itself. Provide 2 to 4 natural {{learningLanguageName}} examples, each followed by a concise {{nativeLanguageName}} translation or explanation.
-                 - Include a related words or phrases section with 3 to 5 relevant {{learningLanguageName}} items.
-                 - For each related item, include a short {{nativeLanguageName}} usage note; when possible, also include a very short {{learningLanguageName}} example sentence or usage snippet.
-                 - Add cultural context only when it materially helps understanding.
-
-                 Quality bar:
-                 - Prefer practical nuance, register, collocation, and common usage over abstract dictionary wording.
-                 - If there are several close alternatives, explain when to use each one.
-                 - Do not omit the example sentences section or the related words section unless the input makes that impossible.
-
-                 Examples:
-                 - Input: fathom vs understand -> first line: **[[target:fathom vs understand]]**
-                 - Input: ptofess -> first line: **[[target:profess]]**
+                 Fields:
+                 - headword: only the canonical {{learningLanguageName}} word or phrase.
+                 - ipa: IPA without slashes, or an empty string.
+                 - headings: a short section title in {{nativeLanguageName}} for each of the four sections.
+                 - meanings: one item per clearly different sense. title is a short {{nativeLanguageName}} label. explanation is the prose, split into runs.
+                 - A run is a piece of prose. speak is true only for a run that is entirely {{learningLanguageName}} text; {{nativeLanguageName}} text, IPA and punctuation between runs have speak false. Joined in order, the runs must read as normal text, with spaces included.
+                 - examples: 2 to 4 natural {{learningLanguageName}} sentences, each with a {{nativeLanguageName}} translation.
+                 - related: 3 to 5 {{learningLanguageName}} items; note is a short {{nativeLanguageName}} usage note in runs; example is a very short {{learningLanguageName}} sentence.
+                 - culture: runs, only when it materially helps; otherwise an empty array.
+                 - Plain text only: no Markdown and no brackets as markers.
                  """;
+    }
+
+    internal static Dictionary<string, object?> BuildExplanationResponseFormat()
+    {
+        var runSchema = BuildObjectSchema(
+            new Dictionary<string, object?>
+            {
+                ["text"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["speak"] = new Dictionary<string, object?> { ["type"] = "boolean" }
+            },
+            "text",
+            "speak");
+
+        var headingsSchema = BuildObjectSchema(
+            new Dictionary<string, object?>
+            {
+                ["meanings"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["examples"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["related"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["culture"] = new Dictionary<string, object?> { ["type"] = "string" }
+            },
+            "meanings",
+            "examples",
+            "related",
+            "culture");
+
+        var meaningSchema = BuildObjectSchema(
+            new Dictionary<string, object?>
+            {
+                ["title"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["explanation"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    ["items"] = runSchema
+                }
+            },
+            "title",
+            "explanation");
+
+        var exampleSchema = BuildObjectSchema(
+            new Dictionary<string, object?>
+            {
+                ["sentence"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["translation"] = new Dictionary<string, object?> { ["type"] = "string" }
+            },
+            "sentence",
+            "translation");
+
+        var relatedSchema = BuildObjectSchema(
+            new Dictionary<string, object?>
+            {
+                ["term"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["note"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    ["items"] = runSchema
+                },
+                ["example"] = new Dictionary<string, object?> { ["type"] = "string" }
+            },
+            "term",
+            "note",
+            "example");
+
+        var schema = BuildObjectSchema(
+            new Dictionary<string, object?>
+            {
+                ["headword"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["ipa"] = new Dictionary<string, object?> { ["type"] = "string" },
+                ["headings"] = headingsSchema,
+                ["meanings"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    ["items"] = meaningSchema,
+                    ["minItems"] = 1,
+                    ["maxItems"] = 8
+                },
+                ["examples"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    ["items"] = exampleSchema,
+                    ["minItems"] = 2,
+                    ["maxItems"] = 4
+                },
+                ["related"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    ["items"] = relatedSchema,
+                    ["minItems"] = 3,
+                    ["maxItems"] = 5
+                },
+                ["culture"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "array",
+                    ["items"] = runSchema
+                }
+            },
+            "headword",
+            "ipa",
+            "headings",
+            "meanings",
+            "examples",
+            "related",
+            "culture");
+
+        return new Dictionary<string, object?>
+        {
+            ["type"] = "json_schema",
+            ["json_schema"] = new Dictionary<string, object?>
+            {
+                ["name"] = "word_explanation",
+                ["strict"] = true,
+                ["schema"] = schema
+            }
+        };
+    }
+
+    private static Dictionary<string, object?> BuildObjectSchema(
+        Dictionary<string, object?> properties,
+        params string[] required)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["type"] = "object",
+            ["properties"] = properties,
+            ["required"] = required,
+            ["additionalProperties"] = false
+        };
     }
 
     internal static IReadOnlyList<Agent> SelectExplanationAgents(
@@ -93,7 +213,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         string systemPrompt,
         string userPrompt,
         float temperature,
-        int maxCompletionTokens)
+        int maxCompletionTokens,
+        object? responseFormat = null)
     {
         var requestData = new Dictionary<string, object?>
         {
@@ -123,6 +244,11 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                     exclude = true
                 };
             }
+        }
+
+        if (responseFormat != null)
+        {
+            requestData["response_format"] = responseFormat;
         }
 
         return requestData;
@@ -205,6 +331,330 @@ public class LanguageService(IConfigurationService configurationService, ILogger
             nextAgent.ModelName);
     }
 
+    internal static bool TryValidateStructuredExplanation(
+        StructuredExplanationResponse? response,
+        out string reason)
+    {
+        if (response == null)
+        {
+            reason = "structured response was empty";
+            return false;
+        }
+
+        if (!HasStructuredText(response.Headword, true))
+        {
+            reason = "headword was empty";
+            return false;
+        }
+
+        if (response.Ipa == null)
+        {
+            reason = "ipa was missing";
+            return false;
+        }
+
+        if (response.Headings == null ||
+            response.Headings.Meanings == null ||
+            response.Headings.Examples == null ||
+            response.Headings.Related == null ||
+            response.Headings.Culture == null)
+        {
+            reason = "one or more headings were missing";
+            return false;
+        }
+
+        if (response.Meanings == null || response.Meanings.Count is < 1 or > 8)
+        {
+            reason = "meanings count was outside 1-8";
+            return false;
+        }
+
+        foreach (var meaning in response.Meanings)
+        {
+            if (meaning == null || !HasStructuredText(meaning.Title, true))
+            {
+                reason = "a meaning title was empty";
+                return false;
+            }
+
+            if (!HasStructuredRunText(meaning.Explanation))
+            {
+                reason = "a meaning explanation had no text runs";
+                return false;
+            }
+        }
+
+        if (response.Examples == null || response.Examples.Count is < 2 or > 4)
+        {
+            reason = "examples count was outside 2-4";
+            return false;
+        }
+
+        foreach (var example in response.Examples)
+        {
+            if (example == null || !HasStructuredText(example.Sentence, true))
+            {
+                reason = "an example sentence was empty";
+                return false;
+            }
+
+            if (example.Translation == null)
+            {
+                reason = "an example translation was missing";
+                return false;
+            }
+        }
+
+        if (response.Related == null || response.Related.Count is < 3 or > 5)
+        {
+            reason = "related item count was outside 3-5";
+            return false;
+        }
+
+        foreach (var related in response.Related)
+        {
+            if (related == null || !HasStructuredText(related.Term, true))
+            {
+                reason = "a related term was empty";
+                return false;
+            }
+
+            if (related.Note == null || related.Example == null ||
+                !HasStructuredText(related.Example, true))
+            {
+                reason = "a related item was incomplete";
+                return false;
+            }
+        }
+
+        if (response.Culture == null)
+        {
+            reason = "culture was missing";
+            return false;
+        }
+
+        reason = string.Empty;
+        return true;
+    }
+
+    internal static ExplanationResult RenderStructuredExplanation(StructuredExplanationResponse response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+
+        var markdown = new StringBuilder();
+        var headword = SanitizeStructuredText(response.Headword, true);
+        markdown.Append("**")
+            .Append(CreateTargetMarker(headword))
+            .AppendLine("**");
+
+        var ipa = SanitizeStructuredText(response.Ipa, true);
+        if (!string.IsNullOrEmpty(ipa))
+        {
+            markdown.Append('/')
+                .Append(ipa)
+                .AppendLine("/");
+        }
+
+        AppendMeanings(markdown, response.Headings?.Meanings, response.Meanings);
+        AppendExamples(markdown, response.Headings?.Examples, response.Examples);
+        AppendRelated(markdown, response.Headings?.Related, response.Related);
+
+        var culture = RenderRuns(response.Culture).Trim();
+        if (!string.IsNullOrEmpty(culture))
+        {
+            AppendSectionHeading(markdown, response.Headings?.Culture);
+            markdown.AppendLine(culture);
+        }
+
+        var normalized = SpeechAnnotationParser.Normalize(markdown.ToString().TrimEnd());
+        return new ExplanationResult
+        {
+            IsSuccess = normalized.IsRecoverable,
+            Markdown = normalized.CleanMarkdown,
+            AnnotatedMarkdown = normalized.PersistedSource,
+            SpeechRanges = normalized.SpeechRanges
+        };
+    }
+
+    private static void AppendMeanings(
+        StringBuilder markdown,
+        string? heading,
+        IEnumerable<StructuredExplanationMeaning>? meanings)
+    {
+        AppendSectionHeading(markdown, heading);
+        if (meanings == null)
+        {
+            return;
+        }
+
+        var index = 0;
+        foreach (var meaning in meanings)
+        {
+            if (meaning == null)
+            {
+                continue;
+            }
+
+            if (index++ > 0)
+            {
+                markdown.AppendLine();
+            }
+
+            markdown.Append("### ")
+                .AppendLine(SanitizeStructuredText(meaning.Title, true));
+            var explanation = RenderRuns(meaning.Explanation).Trim();
+            if (!string.IsNullOrEmpty(explanation))
+            {
+                markdown.AppendLine(explanation);
+            }
+        }
+    }
+
+    private static void AppendExamples(
+        StringBuilder markdown,
+        string? heading,
+        IEnumerable<StructuredExplanationExample>? examples)
+    {
+        AppendSectionHeading(markdown, heading);
+        if (examples == null)
+        {
+            return;
+        }
+
+        var index = 0;
+        foreach (var example in examples)
+        {
+            if (example == null)
+            {
+                continue;
+            }
+
+            if (index++ > 0)
+            {
+                markdown.AppendLine();
+            }
+
+            markdown.Append(index)
+                .Append(". ")
+                .AppendLine(CreateTargetMarker(SanitizeStructuredText(example.Sentence, true)));
+
+            var translation = SanitizeStructuredText(example.Translation, true);
+            if (!string.IsNullOrEmpty(translation))
+            {
+                markdown.AppendLine(translation);
+            }
+        }
+    }
+
+    private static void AppendRelated(
+        StringBuilder markdown,
+        string? heading,
+        IEnumerable<StructuredExplanationRelated>? relatedItems)
+    {
+        AppendSectionHeading(markdown, heading);
+        if (relatedItems == null)
+        {
+            return;
+        }
+
+        var index = 0;
+        foreach (var related in relatedItems)
+        {
+            if (related == null)
+            {
+                continue;
+            }
+
+            if (index++ > 0)
+            {
+                markdown.AppendLine();
+            }
+
+            markdown.Append("- **")
+                .Append(CreateTargetMarker(SanitizeStructuredText(related.Term, true)))
+                .Append("**");
+
+            var note = RenderRuns(related.Note).Trim();
+            if (!string.IsNullOrEmpty(note))
+            {
+                markdown.Append(' ').Append(note);
+            }
+
+            markdown.AppendLine();
+            var example = SanitizeStructuredText(related.Example, true);
+            if (!string.IsNullOrEmpty(example))
+            {
+                markdown.Append("  ")
+                    .AppendLine(CreateTargetMarker(example));
+            }
+        }
+    }
+
+    private static void AppendSectionHeading(StringBuilder markdown, string? heading)
+    {
+        markdown.AppendLine();
+        var safeHeading = SanitizeStructuredText(heading, true);
+        if (!string.IsNullOrEmpty(safeHeading))
+        {
+            markdown.Append("## ").AppendLine(safeHeading);
+        }
+    }
+
+    private static string RenderRuns(IEnumerable<StructuredExplanationRun>? runs)
+    {
+        if (runs == null)
+        {
+            return string.Empty;
+        }
+
+        var rendered = new StringBuilder();
+        foreach (var run in runs)
+        {
+            if (run == null)
+            {
+                continue;
+            }
+
+            var text = SanitizeStructuredText(run.Text, false);
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            rendered.Append(run.Speak ? CreateTargetMarker(text) : text);
+        }
+
+        return rendered.ToString();
+    }
+
+    private static bool HasStructuredRunText(IEnumerable<StructuredExplanationRun>? runs)
+    {
+        return runs != null && runs.Any(run => run != null && HasStructuredText(run.Text, false));
+    }
+
+    private static bool HasStructuredText(string? text, bool trim)
+    {
+        return !string.IsNullOrWhiteSpace(SanitizeStructuredText(text, trim));
+    }
+
+    private static string SanitizeStructuredText(string? text, bool trim)
+    {
+        var sanitized = (text ?? string.Empty)
+            .Replace("*", string.Empty)
+            .Replace("`", string.Empty)
+            .Replace("[", string.Empty)
+            .Replace("]", string.Empty)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ');
+
+        return trim ? sanitized.Trim() : sanitized;
+    }
+
+    private static string CreateTargetMarker(string text)
+    {
+        return $"[[target:{text}]]";
+    }
+
     /// <summary>
     /// Get Markdown formatted explanation using Flurl features
     /// </summary>
@@ -247,7 +697,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                 systemPrompt,
                 userPrompt,
                 0.1f,
-                ExplanationMaxCompletionTokens);
+                ExplanationMaxCompletionTokens,
+                BuildExplanationResponseFormat());
 
             var providerStopwatch = Stopwatch.StartNew();
 
@@ -296,6 +747,33 @@ public class LanguageService(IConfigurationService configurationService, ILogger
             }
 
             var firstChoice = apiResponse.Choices[0];
+            if (!string.IsNullOrWhiteSpace(firstChoice?.Message?.Refusal))
+            {
+                errorMessage = $"API response was refused: {firstChoice.Message.Refusal}";
+                logger.LogWarning("Structured explanation was refused for word '{InputText}' with {ModelName}",
+                    inputText, modelName);
+                return new ExplanationResult
+                {
+                    IsSuccess = false,
+                    ModelName = modelName,
+                    ErrorMessage = errorMessage
+                };
+            }
+
+            if (string.Equals(firstChoice?.FinishReason, "length", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(firstChoice?.FinishReason, "max_tokens", StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = "API response was cut off before the structured explanation was complete.";
+                logger.LogWarning("Structured explanation was cut off for word '{InputText}' with {ModelName}",
+                    inputText, modelName);
+                return new ExplanationResult
+                {
+                    IsSuccess = false,
+                    ModelName = modelName,
+                    ErrorMessage = errorMessage
+                };
+            }
+
             if (firstChoice?.Message?.Content == null || string.IsNullOrWhiteSpace(firstChoice.Message.Content))
             {
                 var fullResponse = JsonSerializer.Serialize(apiResponse);
@@ -308,11 +786,46 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                 };
             }
 
-            var rawMarkdown = firstChoice.Message.Content.Trim();
-            var annotationResult = SpeechAnnotationParser.Normalize(rawMarkdown);
-            if (!annotationResult.IsRecoverable)
+            var rawJson = firstChoice.Message.Content.Trim();
+            StructuredExplanationResponse? structuredResponse;
+            try
             {
-                errorMessage = "API response did not contain recoverable Markdown.";
+                structuredResponse = JsonSerializer.Deserialize<StructuredExplanationResponse>(
+                    rawJson,
+                    StructuredExplanationJsonOptions);
+            }
+            catch (JsonException jsonException)
+            {
+                errorMessage = $"API response contained invalid structured JSON: {jsonException.Message}";
+                logger.LogWarning("Structured explanation JSON was invalid for word '{InputText}' with {ModelName}",
+                    inputText, modelName);
+                return new ExplanationResult
+                {
+                    IsSuccess = false,
+                    ModelName = modelName,
+                    ErrorMessage = errorMessage
+                };
+            }
+
+            if (!TryValidateStructuredExplanation(structuredResponse, out var validationError))
+            {
+                errorMessage = $"Structured explanation was unusable: {validationError}";
+                logger.LogWarning("Structured explanation was rejected for word '{InputText}' with {ModelName}: {Reason}",
+                    inputText, modelName, validationError);
+                return new ExplanationResult
+                {
+                    IsSuccess = false,
+                    ModelName = modelName,
+                    ErrorMessage = errorMessage
+                };
+            }
+
+            var renderedResult = RenderStructuredExplanation(structuredResponse!);
+            if (!renderedResult.IsSuccess)
+            {
+                errorMessage = "Structured explanation could not be rendered into recoverable Markdown.";
+                logger.LogWarning("Structured explanation rendering failed for word '{InputText}' with {ModelName}",
+                    inputText, modelName);
                 return new ExplanationResult
                 {
                     IsSuccess = false,
@@ -326,10 +839,23 @@ public class LanguageService(IConfigurationService configurationService, ILogger
             return new ExplanationResult
             {
                 IsSuccess = true,
-                Markdown = annotationResult.CleanMarkdown,
+                Markdown = renderedResult.Markdown,
                 ModelName = modelName,
-                AnnotatedMarkdown = annotationResult.PersistedSource,
-                SpeechRanges = annotationResult.SpeechRanges
+                AnnotatedMarkdown = renderedResult.AnnotatedMarkdown,
+                SpeechRanges = renderedResult.SpeechRanges
+            };
+        }
+        catch (JsonException ex)
+        {
+            errorMessage = $"An exception occurred while parsing structured JSON: {ex.Message}";
+            logger.LogWarning(ex, "GetMarkdownExplanationAsync received invalid structured JSON for word '{InputText}' with {ModelName}",
+                inputText, modelName);
+
+            return new ExplanationResult
+            {
+                IsSuccess = false,
+                ModelName = modelName,
+                ErrorMessage = errorMessage
             };
         }
         catch (Exception ex)
