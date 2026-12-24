@@ -287,9 +287,9 @@ public sealed class PasswordResetTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Reset_EncodesTheTokenInTheForm()
+    public void Form_EncodesTheToken()
     {
-        var (_, page) = await ResetAsync("\"><script>", "short", "short");
+        var page = PasswordResetPages.Form("\"><script>").Content;
 
         page.Should().Contain("<form").And.NotContain("<script>");
     }
@@ -302,9 +302,14 @@ public sealed class PasswordResetTests : IAsyncLifetime
         var opened = await _client.GetAsync($"/Account/ResetPassword?token={token}");
         opened.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await opened.Content.ReadAsStringAsync()).Should().Contain(InvalidLink).And.NotContain("<form");
-        var (status, page) = await ResetAsync(token, "another-password", "another-password");
-        status.Should().Be(HttpStatusCode.BadRequest);
-        page.Should().Contain(InvalidLink);
+        (string? Password, string? Confirmation)[] inputs =
+            [("another-password", "another-password"), ("another-password", "different"), ("short", "short"), (null, null)];
+        foreach (var (password, confirmation) in inputs)
+        {
+            var (status, page) = await ResetAsync(token, password, confirmation);
+            status.Should().Be(HttpStatusCode.BadRequest);
+            page.Should().Contain(InvalidLink).And.NotContain("<form");
+        }
 
         JsonSerializer.Serialize(AliceRow()).Should().Be(user);
         JsonSerializer.Serialize(Tokens()).Should().Be(tokens);

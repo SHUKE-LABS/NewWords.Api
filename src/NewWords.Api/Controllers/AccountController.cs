@@ -146,7 +146,9 @@ namespace NewWords.Api.Controllers
                               (password == confirmation ? null : "The two passwords are not the same.");
                 if (problem != null)
                 {
-                    return PasswordResetPages.Form(token ?? string.Empty, problem);
+                    // With a dead link the form is useless, whatever the password is.
+                    await passwordResetService.EnsureValidTokenAsync(token ?? string.Empty);
+                    return PasswordResetPages.Form(token!, problem);
                 }
 
                 await passwordResetService.ResetAsync(token ?? string.Empty, password!);
