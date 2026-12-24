@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Moq;
 using NewWords.Api.Entities;
@@ -23,6 +24,7 @@ public class UserServiceTests
                 NativeLanguage = "en-US",
                 CurrentLearningLanguage = "zh-CN",
                 LanguageSetupCompleted = true,
+                PasswordHash = "$2b$11$test-hash",
                 CreatedAt = 1_700_000_000,
             });
         var service = new UserService(repository.Object);
@@ -32,6 +34,26 @@ public class UserServiceTests
         profile.Should().NotBeNull();
         profile!.EmailVerified.Should().Be(1);
         profile.LanguageSetupCompleted.Should().BeTrue();
+        profile.HasPassword.Should().BeTrue();
+        var serializedProfile = JsonSerializer.Serialize(profile);
+        serializedProfile.Should().Contain("\"hasPassword\":true");
+        serializedProfile.Should().NotContain("passwordHash");
+        serializedProfile.Should().NotContain("$2b$11$test-hash");
+    }
+
+    [Fact]
+    public async Task GetUserProfileAsync_ReportsNoPasswordForPasswordlessUser()
+    {
+        var repository = new Mock<IUserRepository>();
+        repository
+            .Setup(item => item.GetByIdAsync(7))
+            .ReturnsAsync(new User { Id = 7, PasswordHash = string.Empty });
+        var service = new UserService(repository.Object);
+
+        var profile = await service.GetUserProfileAsync(7);
+
+        profile.Should().NotBeNull();
+        profile!.HasPassword.Should().BeFalse();
     }
 
     [Fact]

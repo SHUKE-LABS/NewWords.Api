@@ -31,7 +31,8 @@ namespace NewWords.Api.Tests.Services
         private AuthService CreateService() => new(
             _userRepoMock.Object,
             _googleAuthServiceMock.Object,
-            _appleAuthServiceMock.Object);
+            _appleAuthServiceMock.Object,
+            new PasswordVerificationService(_userRepoMock.Object));
 
         private static User LegacyUser(string email, string password, string salt)
         {

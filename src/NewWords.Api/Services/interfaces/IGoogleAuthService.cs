@@ -8,6 +8,4 @@ public interface IGoogleAuthService
         string idToken,
         string? nativeLanguage = null,
         string? learningLanguage = null);
-
-    Task<bool> IsTokenLinkedToUserAsync(long userId, string idToken);
 }

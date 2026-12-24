@@ -35,6 +35,9 @@ namespace NewWords.Api.Models.DTOs.User
         [JsonPropertyName("languageSetupCompleted")]
         public bool LanguageSetupCompleted { get; set; }
 
+        [JsonPropertyName("hasPassword")]
+        public bool HasPassword { get; set; }
+
         /// <summary>
         /// Timestamp when the user account was created (Unix timestamp as long).
         /// </summary>

@@ -21,15 +21,6 @@ public abstract class ExternalLoginAuthService(
             login => login.Provider == provider && login.ProviderSubject == subject);
     }
 
-    protected async Task<bool> IsSubjectLinkedToUserAsync(long userId, string provider, string subject)
-    {
-        var externalLogin = await UserExternalLoginRepository.GetFirstOrDefaultAsync(
-            login => login.UserId == userId &&
-                     login.Provider == provider &&
-                     login.ProviderSubject == subject);
-        return externalLogin != null;
-    }
-
     protected async Task<User> GetLinkedUserAsync(UserExternalLogin externalLogin)
     {
         var user = await UserRepository.GetByIdAsync(externalLogin.UserId);

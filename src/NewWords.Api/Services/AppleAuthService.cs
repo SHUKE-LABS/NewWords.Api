@@ -30,12 +30,6 @@ public sealed class AppleAuthService(
 
     private const string MissingEmailMessage = "The sign-in ID token did not provide an email address.";
 
-    public async Task<bool> IsTokenLinkedToUserAsync(long userId, string idToken)
-    {
-        var payload = await appleIdTokenVerifier.VerifyAsync(idToken);
-        return await IsSubjectLinkedToUserAsync(userId, Provider, payload.Subject);
-    }
-
     public async Task<User> ResolveOrCreateUserAsync(
         string idToken,
         string? authorizationCode,

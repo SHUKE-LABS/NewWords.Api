@@ -1,6 +1,7 @@
 using Api.Framework;
 using Microsoft.Extensions.Logging;
 using NewWords.Api.Entities;
+using NewWords.Api.Exceptions;
 using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services.interfaces;
@@ -21,8 +22,7 @@ public class AccountDeletionService(
     IRepositoryBase<StoryWord> storyWordRepository,
     IRepositoryBase<UserFavoriteStory> favoriteRepository,
     IRepositoryBase<UserStoryRead> storyReadRepository,
-    IGoogleAuthService googleAuthService,
-    IAppleAuthService appleAuthService,
+    IPasswordVerificationService passwordVerificationService,
     IExternalLoginTokenRevocationHook revocationHook,
     ILogger<AccountDeletionService> logger) : IAccountDeletionService
 {
@@ -35,12 +35,17 @@ public class AccountDeletionService(
             return false;
         }
 
-        if (string.IsNullOrEmpty(user.PasswordHash))
+        if (!string.IsNullOrWhiteSpace(user.PasswordHash))
         {
-            if (string.IsNullOrWhiteSpace(request?.IdToken) ||
-                !await IsExternalLoginTokenLinkedToUserAsync(userId, request.IdToken))
+            var password = request?.Password;
+            if (string.IsNullOrWhiteSpace(password))
             {
-                return false;
+                throw new BusinessException("Password is required to delete this account.");
+            }
+
+            if (!await passwordVerificationService.VerifyAsync(user, password))
+            {
+                throw new BusinessException("Password is incorrect.");
             }
         }
 
@@ -86,12 +91,5 @@ public class AccountDeletionService(
         }, logger);
 
         return true;
-    }
-
-    private Task<bool> IsExternalLoginTokenLinkedToUserAsync(int userId, string idToken)
-    {
-        return AppleIdTokenVerifier.IsAppleIssued(idToken)
-            ? appleAuthService.IsTokenLinkedToUserAsync(userId, idToken)
-            : googleAuthService.IsTokenLinkedToUserAsync(userId, idToken);
     }
 }

@@ -9,5 +9,4 @@ public interface IAppleAuthService
         string? authorizationCode,
         string? nativeLanguage = null,
         string? learningLanguage = null);
-    Task<bool> IsTokenLinkedToUserAsync(long userId, string idToken);
 }

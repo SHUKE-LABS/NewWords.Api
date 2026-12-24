@@ -112,8 +112,9 @@ The client is in Google Cloud project `new-words-api`; do not use HappyNotes' cl
 authentication/certificate endpoints. Production reads the client ID from the repository
 variable `PRODUCTION_GOOGLE_OAUTH_CLIENT_ID`; it is not a secret.
 
-Google-only account deletion sends `{"idToken":"<fresh Google ID token>"}` as the optional JSON
-body of `DELETE /account/delete`. Password-account clients may send an empty body as before.
+`DELETE /account/delete` uses the current JWT session. Password accounts send
+`{"password":"<account password>"}`; Google- or Apple-only accounts may send an empty body.
+Legacy `idToken` fields are ignored and do not satisfy the password requirement.
 
 To start the isolated local MySQL fallback explicitly, run `docker compose up -d db` and use a
 separate local configuration. The shared example does not connect to that container.

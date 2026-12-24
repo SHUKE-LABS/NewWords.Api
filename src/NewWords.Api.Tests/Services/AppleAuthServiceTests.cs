@@ -273,19 +273,4 @@ public class AppleAuthServiceTests
             client => client.ExchangeAuthorizationCodeAsync(It.IsAny<string>()), Times.Never);
     }
 
-    [Fact]
-    public async Task IsTokenLinkedToUserAsync_MatchesAppleSubjectOnly()
-    {
-        _externalLogins.Add(new UserExternalLogin
-        {
-            UserId = 7,
-            Provider = AppleAuthService.Provider,
-            ProviderSubject = "apple-subject",
-        });
-        GivenToken();
-
-        var result = await CreateService().IsTokenLinkedToUserAsync(7, "identity-token");
-
-        result.Should().BeTrue();
-    }
 }
