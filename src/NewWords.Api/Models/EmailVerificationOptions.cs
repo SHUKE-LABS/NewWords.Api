@@ -1,7 +1,7 @@
 namespace NewWords.Api.Models;
 
 /// <summary>
-/// Server-side email verification and Resend settings. The API key is supplied by deployment
+/// Server-side Resend settings and the links sent by email. The API key is supplied by deployment
 /// configuration and must never be committed to the repository.
 /// </summary>
 public class EmailVerificationOptions
@@ -19,4 +19,10 @@ public class EmailVerificationOptions
     /// <c>https://new-words-api.example.com/Account/VerifyEmail</c>.
     /// </summary>
     public string VerificationUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Absolute URL ending in the public password-reset page, for example
+    /// <c>https://new-words-api.example.com/Account/ResetPassword</c>.
+    /// </summary>
+    public string PasswordResetUrl { get; set; } = string.Empty;
 }

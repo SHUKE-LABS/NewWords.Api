@@ -36,6 +36,7 @@ public static class ServiceExtensions
         services.AddSingleton<IExternalLoginTokenRevocationHook, AppleExternalLoginTokenRevocationHook>();
         services.AddHttpClient<IEmailSender, ResendEmailSender>();
         services.AddScoped<IEmailVerificationService, EmailVerificationService>();
+        services.AddScoped<IPasswordResetService, PasswordResetService>();
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddSingleton<IEntitlementService, EntitlementService>();
@@ -52,6 +53,7 @@ public static class ServiceExtensions
         services.AddSingleton<IWordAddRateLimiter, WordAddRateLimiter>();
         services.AddSingleton<IStoryGenerationRateLimiter, StoryGenerationRateLimiter>();
         services.AddSingleton<IFailedLoginRateLimiter, FailedLoginRateLimiter>();
+        services.AddSingleton<IPasswordResetRateLimiter, PasswordResetRateLimiter>();
         services.AddSingleton<IVocabularyService, VocabularyService>();
         services.AddSingleton<IReviewService, ReviewService>();
         services.AddSingleton<IStoryService, StoryService>();

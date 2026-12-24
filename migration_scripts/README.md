@@ -195,6 +195,12 @@ with the time the newest used word was added. Words added after that can be used
 lost by an earlier language switch. Stories from custom words are not counted. Existing rows are never
 changed, so the migration is idempotent. It is applied before the service restart.
 
+### 23: Password Reset Tokens
+This migration creates the `PasswordResetToken` table for password-reset links. It has the columns of
+`EmailVerificationToken` but is separate, so a verification link can never reset a password. Links
+expire after 1 hour and only their SHA-256 hash is stored. The migration is idempotent and is applied
+by the deploy runner before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis

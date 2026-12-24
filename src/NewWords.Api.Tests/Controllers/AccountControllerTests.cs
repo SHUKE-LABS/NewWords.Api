@@ -179,6 +179,7 @@ public class AccountControllerTests
             accountService.Object,
             deletionService.Object,
             emailVerificationService?.Object ?? Mock.Of<IEmailVerificationService>(),
+            Mock.Of<IPasswordResetService>(),
             Mock.Of<ILogger<AccountController>>())
         {
             ControllerContext = new ControllerContext

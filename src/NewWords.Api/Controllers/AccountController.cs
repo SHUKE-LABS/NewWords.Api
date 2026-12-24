@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Logging;
 using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Models.DTOs.User;
+using NewWords.Api.Services;
 using NewWords.Api.Services.interfaces;
 using Api.Framework.Result;
 using NewWords.Api.Exceptions;
@@ -17,6 +18,7 @@ namespace NewWords.Api.Controllers
         IAccountService accountService,
         IAccountDeletionService accountDeletionService,
         IEmailVerificationService emailVerificationService,
+        IPasswordResetService passwordResetService,
         ILogger<AccountController> logger) : BaseController
     {
         private const string VerificationSuccessPage =
@@ -97,6 +99,64 @@ namespace NewWords.Api.Controllers
         }
 
         /// <summary>
+        /// Sends a password-reset mail. The answer is the same whether or not a mail was sent, so it
+        /// does not reveal which addresses have an account.
+        /// </summary>
+        [AllowAnonymous]
+        [HttpPost]
+        public async Task<ApiResult> RequestPasswordReset(
+            RequestPasswordResetRequest request,
+            CancellationToken cancellationToken)
+        {
+            await passwordResetService.RequestAsync(request.Email, cancellationToken);
+            return Success("If this email address has an account, we have sent a message to it.");
+        }
+
+        /// <summary>
+        /// Shows the new-password form for a link from a password-reset mail. It changes nothing, so a
+        /// mail scanner that opens the link does not use it up.
+        /// </summary>
+        [AllowAnonymous]
+        [HttpGet]
+        [Produces("text/html")]
+        public Task<IActionResult> ResetPassword([FromQuery] string? token)
+        {
+            return PasswordResetPageAsync(async () =>
+            {
+                await passwordResetService.EnsureValidTokenAsync(token ?? string.Empty);
+                return PasswordResetPages.Form(token!);
+            });
+        }
+
+        /// <summary>
+        /// Sets the new password. The fields have no validation attributes because a browser needs an
+        /// HTML page, not the automatic JSON error.
+        /// </summary>
+        [AllowAnonymous]
+        [HttpPost]
+        [Produces("text/html")]
+        public Task<IActionResult> ResetPassword(
+            [FromForm] string? token,
+            [FromForm] string? password,
+            [FromForm] string? confirmation)
+        {
+            return PasswordResetPageAsync(async () =>
+            {
+                var problem = PasswordResetService.FindPasswordProblem(password) ??
+                              (password == confirmation ? null : "The two passwords are not the same.");
+                if (problem != null)
+                {
+                    // With a dead link the form is useless, whatever the password is.
+                    await passwordResetService.EnsureValidTokenAsync(token ?? string.Empty);
+                    return PasswordResetPages.Form(token!, problem);
+                }
+
+                await passwordResetService.ResetAsync(token ?? string.Empty, password!);
+                return PasswordResetPages.Success();
+            });
+        }
+
+        /// <summary>
         /// Permanently deletes the authenticated user's account and personal data.
         /// Password accounts must provide their password in the optional JSON body; passwordless
         /// Google or Apple accounts may send an empty body. Legacy ID-token fields are ignored.
@@ -116,6 +176,28 @@ namespace NewWords.Api.Controllers
             return success
                 ? Success("Account and personal data deleted successfully.")
                 : Fail("Account not found or deletion failed.");
+        }
+
+        private async Task<IActionResult> PasswordResetPageAsync(Func<Task<ContentResult>> createPage)
+        {
+            // The link holds the token: keep it out of caches and out of the Referer header.
+            Response.Headers.CacheControl = "no-store";
+            Response.Headers["Referrer-Policy"] = "no-referrer";
+            try
+            {
+                return await createPage();
+            }
+            catch (BusinessException exception)
+            {
+                return PasswordResetPages.Failure(exception.Message, StatusCodes.Status400BadRequest);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Unexpected password reset failure");
+                return PasswordResetPages.Failure(
+                    "An unexpected error occurred. Please try again later.",
+                    StatusCodes.Status500InternalServerError);
+            }
         }
 
         private static ContentResult VerificationFailurePage(string message, int errorCode, int statusCode)

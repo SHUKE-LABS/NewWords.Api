@@ -18,6 +18,7 @@ public class AccountDeletionService(
     IRepositoryBase<UserEntitlement> entitlementRepository,
     IRepositoryBase<StorePurchaseBinding> purchaseBindingRepository,
     IRepositoryBase<EmailVerificationToken> emailVerificationTokenRepository,
+    IRepositoryBase<PasswordResetToken> passwordResetTokenRepository,
     IRepositoryBase<UserExternalLogin> userExternalLoginRepository,
     IStoryRepository storyRepository,
     IRepositoryBase<StoryWord> storyWordRepository,
@@ -85,6 +86,7 @@ public class AccountDeletionService(
             await entitlementRepository.DeleteAsync(entitlement => entitlement.UserId == userId);
             await purchaseBindingRepository.DeleteAsync(binding => binding.UserId == userId);
             await emailVerificationTokenRepository.DeleteAsync(token => token.UserId == userId);
+            await passwordResetTokenRepository.DeleteAsync(token => token.UserId == userId);
             await userExternalLoginRepository.DeleteAsync(login => login.UserId == userId);
 
             var userDeleted = await userRepository.DeleteAsync(user);
