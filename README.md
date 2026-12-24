@@ -93,7 +93,8 @@ An existing unverified email is refused with instructions to verify it in Settin
 `DELETE /account/delete` uses the current JWT session. Accounts with a password must send a JSON
 body containing `{"password":"<account password>"}`; Google-only accounts may
 send an empty body. Legacy `{"idToken":"..."}` bodies are ignored, and do not satisfy the
-password requirement for password accounts.
+password requirement for password accounts. After deletion, the account's tokens get HTTP 401 on
+every device.
 
 ### Production operator steps
 

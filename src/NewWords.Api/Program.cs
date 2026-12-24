@@ -1,5 +1,3 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Text;
 using Api.Framework;
 using ConfigManager.Provider;
 using Api.Framework.Database;
@@ -7,9 +5,7 @@ using Api.Framework.Extensions;
 using Api.Framework.Models;
 using LLM.Models;
 using LLM.Services;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Cors.Infrastructure;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using NewWords.Api.Extensions;
 using NewWords.Api.Models;
@@ -117,27 +113,7 @@ void ConfigAuthentication(WebApplicationBuilder b)
     services.Configure<JwtConfig>(configuration.GetSection("Jwt"));
     services.Configure<GoogleOAuthConfig>(configuration.GetSection("GoogleOAuth"));
     services.Configure<AppleSignInOptions>(configuration.GetSection(AppleSignInOptions.SectionName));
-    var jwtConfig = configuration.GetSection("Jwt").Get<JwtConfig>();
-    services.AddAuthentication(options =>
-    {
-        options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-    })
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = jwtConfig!.Issuer,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtConfig.SymmetricSecurityKey)),
-            ValidateAudience = false,
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero
-        };
-    });
-
-    JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
+    services.AddJwtAuthentication(configuration.GetSection("Jwt").Get<JwtConfig>()!);
 }
 
 Action<SwaggerGenOptions> SetupSwaggerGen()
