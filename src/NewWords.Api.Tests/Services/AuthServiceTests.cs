@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Api.Framework.Helper;
 using Api.Framework.Models;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Moq;
 using NewWords.Api.Entities;
 using NewWords.Api.Models.DTOs.Auth;
@@ -32,7 +33,8 @@ namespace NewWords.Api.Tests.Services
             _userRepoMock.Object,
             _googleAuthServiceMock.Object,
             _appleAuthServiceMock.Object,
-            new PasswordVerificationService(_userRepoMock.Object));
+            new PasswordVerificationService(_userRepoMock.Object),
+            new FailedLoginRateLimiter(new ConfigurationBuilder().Build(), TimeProvider.System));
 
         private static User LegacyUser(string email, string password, string salt)
         {
