@@ -25,7 +25,6 @@ namespace NewWords.Api.Tests.Services
     {
         private readonly Mock<IRepositoryBase<WordCollection>> _wordCollectionRepoMock = new();
         private readonly Mock<IRepositoryBase<WordExplanation>> _wordExplanationRepoMock = new();
-        private readonly Mock<IRepositoryBase<QueryHistory>> _queryHistoryRepoMock = new();
         private readonly Mock<IUserWordRepository> _userWordRepoMock = new();
         private readonly Mock<ILanguageService> _languageServiceMock = new();
         private readonly Mock<IConfigurationService> _configServiceMock = new();
@@ -61,7 +60,6 @@ namespace NewWords.Api.Tests.Services
             _loggerMock.Object,
             _wordCollectionRepoMock.Object,
             _wordExplanationRepoMock.Object,
-            _queryHistoryRepoMock.Object,
             _userWordRepoMock.Object,
             _entitlementServiceMock.Object,
             rateLimiter ?? _lookupRateLimiterMock.Object
@@ -510,6 +508,21 @@ namespace NewWords.Api.Tests.Services
         }
 
         [Fact]
+        public async Task DelUserWordAsync_RemovesOnlyTheUsersLink()
+        {
+            var userWord = new UserWord { UserId = 1, WordExplanationId = 7 };
+            _userWordRepoMock
+                .Setup(r => r.GetFirstOrDefaultAsync(It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(userWord);
+
+            await CreateService().DelUserWordAsync(1, 7);
+
+            _userWordRepoMock.Verify(r => r.DeleteAsync(userWord), Times.Once);
+            _wordExplanationRepoMock.VerifyNoOtherCalls();
+            _wordCollectionRepoMock.VerifyNoOtherCalls();
+        }
+
+        [Fact]
         public async Task GetUserWordsAsync_ProjectRead_RehydratesPrivateSource()
         {
             using var db = new SqlSugarScope(new ConnectionConfig
@@ -567,7 +580,6 @@ namespace NewWords.Api.Tests.Services
                 _loggerMock.Object,
                 _wordCollectionRepoMock.Object,
                 _wordExplanationRepoMock.Object,
-                _queryHistoryRepoMock.Object,
                 _userWordRepoMock.Object,
                 _entitlementServiceMock.Object,
                 _lookupRateLimiterMock.Object);
