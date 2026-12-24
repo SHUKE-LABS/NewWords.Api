@@ -408,9 +408,9 @@ public class LanguageServiceTests
             "English");
 
         result.IsSuccess.Should().BeTrue();
-        result.Markdown.Should().StartWith("**pain**\n/peɪn/\n\n## Meanings\n### Core sense\n");
-        result.Markdown.Should().Contain("## Examples\n1. I felt pain after the fall.\n跌倒后我感到疼痛。");
-        result.Markdown.Should().Contain("## Related\n- **ache** 持续的疼痛\n  I have a dull ache.");
+        result.Markdown.Should().StartWith("**pain**\n\n/peɪn/\n\n## Meanings\n### Core sense\n");
+        result.Markdown.Should().Contain("## Examples\n1. I felt pain after the fall.  \n   跌倒后我感到疼痛。");
+        result.Markdown.Should().Contain("## Related\n- **ache** 持续的疼痛  \n  I have a dull ache.");
         result.Markdown.Should().NotContain("## Culture");
         result.AnnotatedMarkdown.Should().Contain("**[[target:pain]]**");
         result.SpeechRanges.Should().NotBeNull();

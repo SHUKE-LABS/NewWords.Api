@@ -13,6 +13,8 @@ namespace LLM.Services;
 /// </summary>
 public class LanguageService(IConfigurationService configurationService, ILogger<LanguageService> logger) : ILanguageService
 {
+    // The app shows a single line break as a space, so lines that must stay apart need this.
+    private const string MarkdownHardBreak = "  ";
     private const int ExplanationTimeoutSeconds = 12;
     private const int ExplanationMaxCompletionTokens = 4096;
     private const int StoryMaxCompletionTokens = 2048;
@@ -450,7 +452,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         var ipa = SanitizeStructuredText(response.Ipa, true);
         if (!string.IsNullOrEmpty(ipa))
         {
-            markdown.Append('/')
+            markdown.AppendLine()
+                .Append('/')
                 .Append(ipa)
                 .AppendLine("/");
         }
@@ -536,12 +539,14 @@ public class LanguageService(IConfigurationService configurationService, ILogger
 
             markdown.Append(index)
                 .Append(". ")
-                .AppendLine(CreateTargetMarker(SanitizeStructuredText(example.Sentence, true)));
+                .Append(CreateTargetMarker(SanitizeStructuredText(example.Sentence, true)))
+                .AppendLine(MarkdownHardBreak);
 
             var translation = SanitizeStructuredText(example.Translation, true);
             if (!string.IsNullOrEmpty(translation))
             {
-                markdown.AppendLine(translation);
+                markdown.Append("   ")
+                    .AppendLine(translation);
             }
         }
     }
@@ -580,7 +585,7 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                 markdown.Append(' ').Append(note);
             }
 
-            markdown.AppendLine();
+            markdown.AppendLine(MarkdownHardBreak);
             var example = SanitizeStructuredText(related.Example, true);
             if (!string.IsNullOrEmpty(example))
             {
