@@ -17,12 +17,14 @@ public sealed class SpeechAnnotationResult
 }
 
 /// <summary>
-/// Parses the server-only [[target:...]] convention without making language-specific
-/// assumptions. String indexes and StringBuilder lengths are UTF-16 code-unit offsets.
+/// Parses and canonicalizes server-only [[...]] speech markers without making
+/// language-specific assumptions. String indexes and StringBuilder lengths are UTF-16
+/// code-unit offsets.
 /// </summary>
 public static class SpeechAnnotationParser
 {
-    private const string StartToken = "[[target:";
+    private const string MarkerStartToken = "[[";
+    private const string TargetToken = "target";
     private const string EndToken = "]]";
 
     public static SpeechAnnotationResult Normalize(string markdown)
@@ -30,35 +32,52 @@ public static class SpeechAnnotationParser
         markdown ??= string.Empty;
 
         var cleanMarkdown = new StringBuilder(markdown.Length);
+        var persistedSource = new StringBuilder(markdown.Length);
         var ranges = new List<SpeechRange>();
-        var malformed = false;
         var index = 0;
 
         while (index < markdown.Length)
         {
-            if (markdown.AsSpan(index).StartsWith(StartToken, StringComparison.Ordinal))
+            if (markdown.AsSpan(index).StartsWith(MarkerStartToken, StringComparison.Ordinal))
             {
-                var contentStart = index + StartToken.Length;
+                var contentStart = index + MarkerStartToken.Length;
+                var nestedMarkerIndex = markdown.IndexOf(MarkerStartToken, contentStart, StringComparison.Ordinal);
                 var closeIndex = markdown.IndexOf(EndToken, contentStart, StringComparison.Ordinal);
+
+                if (nestedMarkerIndex >= 0 &&
+                    (closeIndex < 0 || nestedMarkerIndex < closeIndex))
+                {
+                    var invalidContent = RemoveTargetPrefix(markdown[contentStart..nestedMarkerIndex]);
+                    AppendWithoutAnnotationTokens(cleanMarkdown, invalidContent);
+                    AppendWithoutAnnotationTokens(persistedSource, invalidContent);
+                    index = nestedMarkerIndex;
+                    continue;
+                }
+
                 if (closeIndex < 0)
                 {
-                    malformed = true;
-                    AppendWithoutAnnotationTokens(cleanMarkdown, markdown[contentStart..]);
+                    var invalidContent = RemoveTargetPrefix(markdown[contentStart..]);
+                    AppendWithoutAnnotationTokens(cleanMarkdown, invalidContent);
+                    AppendWithoutAnnotationTokens(persistedSource, invalidContent);
                     break;
                 }
 
-                var content = markdown[contentStart..closeIndex];
-                if (string.IsNullOrWhiteSpace(content) ||
-                    content.Contains(StartToken, StringComparison.Ordinal) ||
-                    content.Contains(EndToken, StringComparison.Ordinal))
+                var content = RemoveTargetPrefix(markdown[contentStart..closeIndex]);
+                if (string.IsNullOrWhiteSpace(content))
                 {
-                    malformed = true;
                     AppendWithoutAnnotationTokens(cleanMarkdown, content);
+                    AppendWithoutAnnotationTokens(persistedSource, content);
                 }
                 else
                 {
                     var start = cleanMarkdown.Length;
                     cleanMarkdown.Append(content);
+                    persistedSource
+                        .Append(MarkerStartToken)
+                        .Append(TargetToken)
+                        .Append(':')
+                        .Append(content)
+                        .Append(EndToken);
                     ranges.Add(new SpeechRange
                     {
                         Start = start,
@@ -72,12 +91,12 @@ public static class SpeechAnnotationParser
 
             if (markdown.AsSpan(index).StartsWith(EndToken, StringComparison.Ordinal))
             {
-                malformed = true;
                 index += EndToken.Length;
                 continue;
             }
 
             cleanMarkdown.Append(markdown[index]);
+            persistedSource.Append(markdown[index]);
             index++;
         }
 
@@ -93,29 +112,65 @@ public static class SpeechAnnotationParser
             };
         }
 
-        if (malformed)
-        {
-            return new SpeechAnnotationResult
-            {
-                CleanMarkdown = cleanText,
-                PersistedSource = cleanText,
-                IsRecoverable = true
-            };
-        }
-
         return new SpeechAnnotationResult
         {
             CleanMarkdown = cleanText,
-            PersistedSource = markdown,
+            PersistedSource = persistedSource.ToString(),
             SpeechRanges = ranges,
             IsRecoverable = true
         };
     }
 
+    private static string RemoveTargetPrefix(string text)
+    {
+        return text[GetContentStart(text)..];
+    }
+
+    private static int GetContentStart(string text)
+    {
+        var contentStart = 0;
+        if (text.AsSpan().StartsWith(TargetToken, StringComparison.Ordinal))
+        {
+            contentStart += TargetToken.Length;
+            while (contentStart < text.Length && char.IsWhiteSpace(text[contentStart]))
+            {
+                contentStart++;
+            }
+        }
+
+        if (contentStart < text.Length &&
+            (text[contentStart] == ':' || text[contentStart] == '=' || text[contentStart] == '：'))
+        {
+            contentStart++;
+            while (contentStart < text.Length && char.IsWhiteSpace(text[contentStart]))
+            {
+                contentStart++;
+            }
+        }
+
+        return contentStart;
+    }
+
     private static void AppendWithoutAnnotationTokens(StringBuilder builder, string text)
     {
-        builder.Append(text
-            .Replace(StartToken, string.Empty, StringComparison.Ordinal)
-            .Replace(EndToken, string.Empty, StringComparison.Ordinal));
+        var index = 0;
+        while (index < text.Length)
+        {
+            if (text.AsSpan(index).StartsWith(MarkerStartToken, StringComparison.Ordinal))
+            {
+                index += MarkerStartToken.Length;
+                index += GetContentStart(text[index..]);
+                continue;
+            }
+
+            if (text.AsSpan(index).StartsWith(EndToken, StringComparison.Ordinal))
+            {
+                index += EndToken.Length;
+                continue;
+            }
+
+            builder.Append(text[index]);
+            index++;
+        }
     }
 }
