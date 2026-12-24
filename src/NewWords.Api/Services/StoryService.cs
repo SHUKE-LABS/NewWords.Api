@@ -20,7 +20,8 @@ namespace NewWords.Api.Services
         IRepositoryBase<Story> storyRepository,
         IRepositoryBase<StoryWord> storyWordRepository,
         IRepositoryBase<UserFavoriteStory> userFavoriteStoryRepository,
-        IRepositoryBase<UserStoryRead> userStoryReadRepository)
+        IRepositoryBase<UserStoryRead> userStoryReadRepository,
+        IStoryGenerationRateLimiter generationRateLimiter)
         : IStoryService
     {
         public async Task<PageData<StoryDto>> GetUserStoriesAsync(int userId, int pageSize, int pageNumber)
@@ -295,6 +296,14 @@ namespace NewWords.Api.Services
                 {
                     logger.LogInformation($"No valid words found for story generation for user {userId}");
                     return new List<Story>();
+                }
+
+                if (!generationRateLimiter.TryAcquire(userId))
+                {
+                    logger.LogInformation("Story generation rate limit exceeded for user {UserId}", userId);
+                    throw new BusinessException(
+                        "Too many story requests. Please try again later.",
+                        StoryConstants.GenerationRateLimitExceededErrorCode);
                 }
 
                 List<Story> generatedStories;

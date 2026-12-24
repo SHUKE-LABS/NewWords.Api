@@ -49,6 +49,7 @@ public static class ServiceExtensions
         services.AddSingleton<IAppStoreService, AppStoreService>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IWordLookupRateLimiter, WordLookupRateLimiter>();
+        services.AddSingleton<IStoryGenerationRateLimiter, StoryGenerationRateLimiter>();
         services.AddSingleton<IVocabularyService, VocabularyService>();
         services.AddSingleton<IStoryService, StoryService>();
         services.AddHostedService<StoryGenerationBackgroundService>();

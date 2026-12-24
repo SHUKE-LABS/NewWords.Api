@@ -9,15 +9,6 @@ namespace NewWords.Api.Tests.Services
 {
     public class WordLookupRateLimiterTests
     {
-        private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
-        {
-            private DateTimeOffset _now = start;
-
-            public override DateTimeOffset GetUtcNow() => _now;
-
-            public void Advance(TimeSpan delta) => _now += delta;
-        }
-
         private static IConfiguration BuildConfig(string? limit = null)
         {
             var data = new Dictionary<string, string?>();

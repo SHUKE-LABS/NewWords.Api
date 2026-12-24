@@ -6,9 +6,11 @@ using FluentAssertions;
 using LLM;
 using LLM.Models;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using NewWords.Api.Constants;
 using NewWords.Api.Controllers;
 using NewWords.Api.Entities;
 using NewWords.Api.Exceptions;
@@ -750,6 +752,66 @@ public class StoryServiceTests
         ReadLastStoryGenerationAt(db).Should().Be(1);
     }
 
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_OverTheHourlyLimit_MakesNoAiCallUntilTheWindowPasses()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7, 1);
+        List<string> requests = new();
+        FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero));
+        StoryService service = CreateGenerationService(db, requests, _ => true, CreateRateLimiter(2, clock));
+        List<string> customWords = new() { "hola" };
+
+        await service.GenerateStoryWithWordsAsync(CurrentUserId, customWords);
+        await service.GenerateStoryWithWordsAsync(CurrentUserId, customWords);
+        Func<Task> act = () => service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        (await act.Should().ThrowAsync<BusinessException>())
+            .Which.ErrorCode.Should().Be(StoryConstants.GenerationRateLimitExceededErrorCode);
+        requests.Should().HaveCount(2);
+        ReadLastStoryGenerationAt(db).Should().Be(1, "a refused request must leave the new words eligible");
+
+        clock.Advance(TimeSpan.FromHours(1));
+
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId)).Should().ContainSingle();
+        requests.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_RequestsWithoutUsableWords_DoNotCountTowardsTheLimit()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 0);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(
+            db, requests, _ => true, CreateRateLimiter(1, TimeProvider.System));
+        List<string> tooManyWords = Enumerable
+            .Repeat("hola", StoryConstants.MaxCustomWordsPerRequest + 1).ToList();
+
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId)).Should().BeEmpty();
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId, new List<string> { " " })).Should().BeEmpty();
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId, tooManyWords)).Should().BeEmpty();
+
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId, new List<string> { "hola" }))
+            .Should().ContainSingle();
+        requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task GenerateStoriesForEligibleUsersAsync_IgnoresTheManualLimit()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7);
+        List<string> requests = new();
+        StoryGenerationRateLimiter rateLimiter = CreateRateLimiter(1, TimeProvider.System);
+        rateLimiter.TryAcquire(CurrentUserId).Should().BeTrue();
+        StoryService service = CreateGenerationService(db, requests, _ => true, rateLimiter);
+
+        await service.GenerateStoriesForEligibleUsersAsync();
+
+        requests.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(7, ProviderFailureMessage)]
     [InlineData(0, "Unable to generate stories. Please ensure you have recent vocabulary words or provide custom words.")]
@@ -803,7 +865,8 @@ public class StoryServiceTests
             Mock.Of<IRepositoryBase<Story>>(),
             Mock.Of<IRepositoryBase<StoryWord>>(),
             Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
-            Mock.Of<IRepositoryBase<UserStoryRead>>());
+            Mock.Of<IRepositoryBase<UserStoryRead>>(),
+            Mock.Of<IStoryGenerationRateLimiter>());
     }
 
     private static StoryService CreateGenerationService(
@@ -812,7 +875,8 @@ public class StoryServiceTests
         IConfigurationService configurationService,
         IRepositoryBase<Story> storyRepository,
         IRepositoryBase<StoryWord>? storyWordRepository = null,
-        ILogger<StoryService>? logger = null)
+        ILogger<StoryService>? logger = null,
+        IStoryGenerationRateLimiter? rateLimiter = null)
     {
         return new StoryService(
             db,
@@ -823,7 +887,8 @@ public class StoryServiceTests
             storyRepository,
             storyWordRepository ?? Mock.Of<IRepositoryBase<StoryWord>>(),
             Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
-            Mock.Of<IRepositoryBase<UserStoryRead>>());
+            Mock.Of<IRepositoryBase<UserStoryRead>>(),
+            rateLimiter ?? Mock.Of<IStoryGenerationRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())));
     }
 
     /// <summary>
@@ -833,7 +898,8 @@ public class StoryServiceTests
     private static StoryService CreateGenerationService(
         SqlSugarClient db,
         List<string> requests,
-        Func<int, bool> succeeds)
+        Func<int, bool> succeeds,
+        IStoryGenerationRateLimiter? rateLimiter = null)
     {
         Mock<ILanguageService> languageService = new();
         languageService
@@ -852,7 +918,19 @@ public class StoryServiceTests
             db,
             languageService.Object,
             CreateStoryConfigurationService().Object,
-            Mock.Of<IRepositoryBase<Story>>());
+            Mock.Of<IRepositoryBase<Story>>(),
+            rateLimiter: rateLimiter);
+    }
+
+    private static StoryGenerationRateLimiter CreateRateLimiter(int limit, TimeProvider clock)
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [StoryConstants.GenerationRateLimitConfigKey] = limit.ToString()
+            })
+            .Build();
+        return new StoryGenerationRateLimiter(configuration, clock);
     }
 
     /// <summary>
