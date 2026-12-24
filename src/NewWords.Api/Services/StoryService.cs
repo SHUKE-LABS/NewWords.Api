@@ -32,6 +32,7 @@ namespace NewWords.Api.Services
                 .LeftJoin<UserStoryRead>((s, ufs, usr) => s.Id == usr.StoryId && usr.UserId == userId)
                 .Where(s => s.UserId == userId)
                 .OrderBy(s => s.CreatedAt, OrderByType.Desc)
+                .OrderBy(s => s.Id, OrderByType.Desc)
                 .Select((s, ufs, usr) => new StoryDto
                 {
                     Id = s.Id,
@@ -134,6 +135,7 @@ namespace NewWords.Api.Services
                 .LeftJoin<UserStoryRead>((s, ufs, usr) => s.Id == usr.StoryId && usr.UserId == userId)
                 .Where((s, ufs) => ufs.UserId == userId)
                 .OrderBy((s, ufs) => ufs.CreatedAt, OrderByType.Desc)
+                .OrderBy((s, ufs) => ufs.Id, OrderByType.Desc)
                 .Select((s, ufs, usr) => new StoryDto
                 {
                     Id = s.Id,

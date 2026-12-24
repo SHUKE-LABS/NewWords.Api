@@ -562,6 +562,35 @@ namespace NewWords.Api.Tests.Services
         }
 
         [Fact]
+        public async Task GetUserWordsAsync_PagesWordsFromTheSameSecondByHighestUserWordId()
+        {
+            using var database = new ReviewTestDatabase();
+            // No scan or sort by explanation ID gives the expected order of the ties.
+            var explanations = new[] { "oldest", "tie-2", "tie-3", "tie-1", "newest" }
+                .Select(database.AddWord).ToDictionary(explanation => explanation.WordText);
+            foreach (var (text, updatedAt) in new[]
+                     {
+                         ("newest", 300L), ("tie-1", 200L), ("tie-2", 200L), ("tie-3", 200L), ("oldest", 100L)
+                     })
+            {
+                database.Db.Insertable(new UserWord
+                {
+                    UserId = 1, WordCollectionId = explanations[text].WordCollectionId,
+                    WordExplanationId = explanations[text].Id, CreatedAt = 1, UpdatedAt = updatedAt
+                }).ExecuteCommand();
+            }
+
+            var service = database.CreateVocabularyService();
+            var words = new List<string>();
+            for (var page = 1; page <= 3; page++)
+            {
+                words.AddRange((await service.GetUserWordsAsync(1, 2, page)).DataList!.Select(word => word.WordText));
+            }
+
+            words.Should().Equal("newest", "tie-3", "tie-2", "tie-1", "oldest");
+        }
+
+        [Fact]
         public async Task AddUserWordAsync_AiTypoCorrection_AddsCanonicalWord_AndLeavesTheInputRowUnchanged()
         {
             // Arrange: user types "applw", AI's canonical word is "apple".

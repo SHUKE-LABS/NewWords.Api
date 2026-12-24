@@ -40,6 +40,7 @@ namespace NewWords.Api.Services
                 .RightJoin<UserWord>((we, uw) => we.Id == uw.WordExplanationId)
                 .Where((we, uw) => uw.UserId == userId)
                 .OrderBy((we, uw) => uw.UpdatedAt, OrderByType.Desc)
+                .OrderBy((we, uw) => uw.Id, OrderByType.Desc)
                 .Select((we, uw) => new WordExplanation()
                 {
                     CreatedAt = uw.CreatedAt,
