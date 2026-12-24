@@ -281,6 +281,20 @@ public class LanguageServiceTests
     }
 
     [Fact]
+    public async Task GetStoryWithFallbackAsync_UsesOpenAiModelName()
+    {
+        using var httpTest = new HttpTest();
+        Agent agent = CreateAgent("gpt-6-luna", "openai");
+        httpTest.RespondWithJson(CompletionForOperation("story"));
+        LanguageService service = CreateLanguageService(agent);
+
+        var result = await service.GetStoryWithFallbackAsync("hello", "English", "Chinese");
+
+        result.IsSuccess.Should().BeTrue();
+        result.ModelName.Should().Be("gpt-6-luna");
+    }
+
+    [Fact]
     public void BuildExplanationSystemPrompt_PreservesCriticalRulesForExamplesAndRelatedWords()
     {
         var prompt = LanguageService.BuildExplanationSystemPrompt("Chinese (Simplified)", "English");

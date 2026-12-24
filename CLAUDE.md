@@ -81,19 +81,19 @@ The `Redis` section wires the [ConfigManager.Provider](https://www.nuget.org/pac
 - **Registered last** in `Program.cs`, so values in Redis take authority over `appsettings.json`, environment variables, and command-line args.
 - **Optional**: the source is only added when the connection string and prefix are set and the connection string is not the unsubstituted `PRODUCTION_REDIS_CONNECTION` placeholder. If Redis is unreachable, the app degrades gracefully and boots from `appsettings.json`.
 - **Key format**: `newwords.api:<config-path>`. The provider strips the `newwords.api:` prefix and exposes the rest as a flat `IConfiguration` key (no JSON parsing), so arrays use the standard .NET indexed form. Examples:
-- `newwords.api:Agents:0:Provider` → `openai`
-- `newwords.api:Agents:0:BaseUrl` → `https://api.openai.com/v1`
-- `newwords.api:Agents:0:ApiKey` → `OPENAI_API_KEY` (the deploy secret must be set before a production deploy)
-- `newwords.api:Agents:0:Models:0` → `gpt-6-luna`
-- `newwords.api:Agents:1:Provider` → `openrouter`
-- `newwords.api:Agents:1:BaseUrl` → `https://openrouter.ai/api/v1`
-- `newwords.api:Agents:1:ApiKey` → `XAI_API_KEY` (the deploy secret must be set before a production deploy)
-- `newwords.api:Agents:1:Models:0` → `openai/gpt-6-luna`
-- `newwords.api:Agents:1:Models:1` → `openai/gpt-5.6-luna`
-- `newwords.api:Explanation:PreferredModels:0` → `gpt-6-luna`
-- `newwords.api:Explanation:PreferredModels:1` → `openai/gpt-6-luna`
-- `newwords.api:Explanation:PreferredModels:2` → `openai/gpt-5.6-luna`
-- The active rollout uses exactly `Agents:0` for OpenAI, `Agents:1` for OpenRouter with `Models:0..1`, and `Explanation:PreferredModels:0..2`. Before Redis becomes authoritative, remove stale `newwords.api:Agents:0:*` OpenRouter keys, old `Agents:0:Models:1` model values, any `Agents:1:*` leftovers, and stale preferred-model indexes above `:2`.
+  - `newwords.api:Agents:0:Provider` → `openai`
+  - `newwords.api:Agents:0:BaseUrl` → `https://api.openai.com/v1`
+  - `newwords.api:Agents:0:ApiKey` → `<openai-key>` (the real OpenAI key)
+  - `newwords.api:Agents:0:Models:0` → `gpt-6-luna`
+  - `newwords.api:Agents:1:Provider` → `openrouter`
+  - `newwords.api:Agents:1:BaseUrl` → `https://openrouter.ai/api/v1`
+  - `newwords.api:Agents:1:ApiKey` → `<openrouter-key>` (the real OpenRouter key)
+  - `newwords.api:Agents:1:Models:0` → `openai/gpt-6-luna`
+  - `newwords.api:Agents:1:Models:1` → `openai/gpt-5.6-luna`
+  - `newwords.api:Explanation:PreferredModels:0` → `gpt-6-luna`
+  - `newwords.api:Explanation:PreferredModels:1` → `openai/gpt-6-luna`
+  - `newwords.api:Explanation:PreferredModels:2` → `openai/gpt-5.6-luna`
+  - The active rollout uses exactly `Agents:0` for OpenAI, `Agents:1` for OpenRouter with `Models:0..1`, and `Explanation:PreferredModels:0..2`. Before Redis becomes authoritative, remove stale `newwords.api:Agents:0:*` OpenRouter keys, old `Agents:0:Models:1` model values, any `Agents:1:*` leftovers, and stale preferred-model indexes above `:2`.
 - API keys live in Redis (an internal-only service; operator key visibility is accepted). Auth on the ConfigManager.Web edit path is a deployment concern (internal-only bind / reverse-proxy auth), not app code.
 - No-restart reload of these values pairs with issue #20; the provider's pub/sub reload is in place, but cached config consumers are refreshed there.
 
@@ -104,8 +104,8 @@ Once `PRODUCTION_REDIS_CONNECTION` is substituted to a real connection string, R
 Set both GitHub deploy secrets `OPENAI_API_KEY` and `XAI_API_KEY` before the manual production deploy. The workflow substitutes them into the two shipped agents; an unset secret leaves an empty key and the production fail-fast stops the deploy.
 
 1. **Populate every required key in ConfigManager.Web** for the `newwords.api` prefix before touching the production secret:
-   - `newwords.api:Agents:0:Provider`, `:BaseUrl`, `:ApiKey` (`OPENAI_API_KEY`), `:Models:0` (`gpt-6-luna`)
-   - `newwords.api:Agents:1:Provider`, `:BaseUrl`, `:ApiKey` (`XAI_API_KEY`), `:Models:0..1` (`openai/gpt-6-luna`, then `openai/gpt-5.6-luna`)
+   - `newwords.api:Agents:0:Provider`, `:BaseUrl`, `:ApiKey` (`<openai-key>`), `:Models:0` (`gpt-6-luna`)
+   - `newwords.api:Agents:1:Provider`, `:BaseUrl`, `:ApiKey` (`<openrouter-key>`), `:Models:0..1` (`openai/gpt-6-luna`, then `openai/gpt-5.6-luna`)
    - `newwords.api:Explanation:PreferredModels:0..2` (`gpt-6-luna`, `openai/gpt-6-luna`, `openai/gpt-5.6-luna`)
    - Remove stale keys above those indexes and old `Agents:0` OpenRouter values before enabling the Redis override.
 2. **Verify locally against the same Redis instance/prefix.** Point `appsettings.Local.json`'s `Redis` section (`ConnectionString`, `Database`, `ProjectPrefix`) at the same instance, run the API, and confirm:
