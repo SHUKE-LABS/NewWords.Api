@@ -74,14 +74,15 @@ namespace NewWords.Api.Services
 
         public async Task<UserSession> LoginAsync(LoginRequest loginRequest, JwtConfig jwtConfig)
         {
-            // 1. Find user by email
-            var user = await userRepository.GetByEmailAsync(loginRequest.Email);
+            // 1. Find user by email, normalized the way registration stores it
+            var email = loginRequest.Email.Trim().ToLower();
+            var user = await userRepository.GetByEmailAsync(email);
             if (user == null)
             {
                 throw new BusinessException("User not found");
             }
 
-            var validateResult = await _IsValidLogin(loginRequest.Email, loginRequest.Password);
+            var validateResult = await _IsValidLogin(email, loginRequest.Password);
             if (!validateResult.isValidLogin)
             {
                 throw new BusinessException("Username or Password is incorrect");
