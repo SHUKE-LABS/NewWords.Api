@@ -3,6 +3,7 @@ using Api.Framework.Models;
 using NewWords.Api.Constants;
 using NewWords.Api.Entities;
 using NewWords.Api.Exceptions;
+using NewWords.Api.Helpers;
 using NewWords.Api.Models.DTOs.Stories;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services.interfaces;
@@ -21,6 +22,7 @@ namespace NewWords.Api.Services
         IRepositoryBase<StoryWord> storyWordRepository,
         IRepositoryBase<UserFavoriteStory> userFavoriteStoryRepository,
         IRepositoryBase<UserStoryRead> userStoryReadRepository,
+        IRepositoryBase<UserStoryProgress> storyProgressRepository,
         IStoryGenerationRateLimiter generationRateLimiter)
         : IStoryService
     {
@@ -262,6 +264,7 @@ namespace NewWords.Api.Services
                 // Prepare word list for story generation
                 List<string> wordsForStory;
                 List<NewWord>? recentWords = null;
+                UserStoryProgress? progress = null;
 
                 if (customWords != null && customWords.Any())
                 {
@@ -285,7 +288,9 @@ namespace NewWords.Api.Services
                 else
                 {
                     // Use recent vocabulary words
-                    recentWords = await GetUserWordsAddedSinceAsync(userId, user.LastStoryGenerationAt ?? 0);
+                    progress = await GetStoryProgressAsync(userId, user.CurrentLearningLanguage);
+                    recentWords = await GetUserWordsAddedSinceAsync(
+                        userId, user.CurrentLearningLanguage, progress?.LastStoryGenerationAt ?? 0);
                     if (recentWords.Count < StoryConstants.MinWordsForStory)
                     {
                         logger.LogInformation($"User {userId} doesn't have enough recent words for story generation. Found: {recentWords.Count}");
@@ -312,7 +317,7 @@ namespace NewWords.Api.Services
                 if (recentWords != null)
                 {
                     logger.LogInformation($"Starting manual generation with recent words for user {userId}");
-                    generatedStories = await GenerateStoriesFromNewWordsAsync(user, recentWords, targetLanguage);
+                    generatedStories = await GenerateStoriesFromNewWordsAsync(user, progress, recentWords, targetLanguage);
                 }
                 else
                 {
@@ -352,8 +357,9 @@ namespace NewWords.Api.Services
                 }
 
                 // Get words added since last story generation
-                var lastGenerationTime = user.LastStoryGenerationAt ?? 0;
-                var newWords = await GetUserWordsAddedSinceAsync(userId, lastGenerationTime);
+                var progress = await GetStoryProgressAsync(userId, user.CurrentLearningLanguage);
+                var newWords = await GetUserWordsAddedSinceAsync(
+                    userId, user.CurrentLearningLanguage, progress?.LastStoryGenerationAt ?? 0);
 
                 if (newWords.Count < StoryConstants.MinRecentWordsForAutomaticGeneration)
                 {
@@ -362,7 +368,8 @@ namespace NewWords.Api.Services
                 }
 
                 logger.LogInformation($"Starting automatic generation of {newWords.Count} words for user {userId}");
-                var generatedStories = await GenerateStoriesFromNewWordsAsync(user, newWords, user.CurrentLearningLanguage);
+                var generatedStories = await GenerateStoriesFromNewWordsAsync(
+                    user, progress, newWords, user.CurrentLearningLanguage);
 
                 logger.LogInformation($"Automatic story generation completed for user {userId}: {generatedStories.Count} stories generated");
                 return generatedStories;
@@ -382,9 +389,11 @@ namespace NewWords.Api.Services
                 var eligibleUsers = await db.Queryable<User>()
                     .Where(u => SqlFunc.Subqueryable<UserWord>()
                         .InnerJoin<WordExplanation>((uw, we) => uw.WordExplanationId == we.Id)
-                        .Where((uw, we) => uw.UserId == u.Id &&
-                                           uw.CreatedAt > (u.LastStoryGenerationAt ?? 0) &&
-                                           we.LearningLanguage == u.CurrentLearningLanguage)
+                        .LeftJoin<UserStoryProgress>((uw, we, progress) =>
+                            progress.UserId == uw.UserId && progress.LearningLanguage == we.LearningLanguage)
+                        .Where((uw, we, progress) => uw.UserId == u.Id &&
+                                                     uw.CreatedAt > SqlFunc.IsNull(progress.LastStoryGenerationAt, 0) &&
+                                                     we.LearningLanguage == u.CurrentLearningLanguage)
                         .Count() >= StoryConstants.MinRecentWordsForAutomaticGeneration)
                     .ToListAsync();
 
@@ -410,22 +419,29 @@ namespace NewWords.Api.Services
             }
         }
 
+        private async Task<UserStoryProgress?> GetStoryProgressAsync(int userId, string learningLanguage)
+        {
+            return await storyProgressRepository.GetFirstOrDefaultAsync(
+                p => p.UserId == userId && p.LearningLanguage == learningLanguage);
+        }
+
         /// <summary>
-        /// Gets the words the user added after <paramref name="sinceTimestamp"/>, oldest first.
-        /// A word linked through several UserWords rows is dated by its newest one, so moving
-        /// LastStoryGenerationAt back to a later word does not make it eligible again.
+        /// Gets the words in <paramref name="learningLanguage"/> that the user added after
+        /// <paramref name="sinceTimestamp"/>, oldest first. A word linked through several UserWords
+        /// rows is dated by its newest one, so moving the progress back to a later word does not
+        /// make it eligible again.
         /// </summary>
-        private async Task<List<NewWord>> GetUserWordsAddedSinceAsync(int userId, long sinceTimestamp)
+        private async Task<List<NewWord>> GetUserWordsAddedSinceAsync(
+            int userId, string learningLanguage, long sinceTimestamp)
         {
             var words = await db.Queryable<WordCollection>()
                 .InnerJoin<WordExplanation>((wc, we) => wc.Id == we.WordCollectionId)
                 .InnerJoin<UserWord>((wc, we, uw) => we.Id == uw.WordExplanationId)
-                .InnerJoin<User>((wc, we, uw, u) => uw.UserId == u.Id)
-                .Where((wc, we, uw, u) => uw.UserId == userId &&
-                                          uw.CreatedAt > sinceTimestamp &&
-                                          we.LearningLanguage == u.CurrentLearningLanguage)
-                .GroupBy((wc, we, uw, u) => new { wc.Id, wc.WordText })
-                .Select((wc, we, uw, u) => new NewWord
+                .Where((wc, we, uw) => uw.UserId == userId &&
+                                       uw.CreatedAt > sinceTimestamp &&
+                                       we.LearningLanguage == learningLanguage)
+                .GroupBy((wc, we, uw) => new { wc.Id, wc.WordText })
+                .Select((wc, we, uw) => new NewWord
                 {
                     Id = wc.Id,
                     WordText = wc.WordText,
@@ -437,41 +453,80 @@ namespace NewWords.Api.Services
         }
 
         /// <summary>
-        /// Generates stories from the user's new words. LastStoryGenerationAt is saved before
-        /// generation so that two runs do not use the same words, and moved back afterwards if
-        /// some words did not get a story.
+        /// Moves the user's progress to <paramref name="startedAt"/> unless another run has changed it
+        /// since <paramref name="progress"/> was read.
+        /// </summary>
+        /// <returns>False if another run was first, so the words may already be in use</returns>
+        private async Task<bool> TryClaimNewWordsAsync(
+            int userId, string learningLanguage, UserStoryProgress? progress, long startedAt)
+        {
+            if (progress != null)
+            {
+                var previous = progress.LastStoryGenerationAt;
+                return await storyProgressRepository.UpdateAsync(
+                    _ => new UserStoryProgress { LastStoryGenerationAt = startedAt },
+                    p => p.UserId == userId && p.LearningLanguage == learningLanguage &&
+                         p.LastStoryGenerationAt == previous) > 0;
+            }
+
+            try
+            {
+                await storyProgressRepository.InsertAsync(new UserStoryProgress
+                {
+                    UserId = userId,
+                    LearningLanguage = learningLanguage,
+                    LastStoryGenerationAt = startedAt
+                });
+                return true;
+            }
+            catch (Exception ex) when (DuplicateKeyDetector.IsDuplicateKey(ex))
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Generates stories from the user's new words. The progress is saved before generation so
+        /// that two runs do not use the same words, and moved back afterwards if some words did not
+        /// get a story.
         /// </summary>
         /// <param name="user">User as loaded before generation</param>
-        /// <param name="newWords">Words to use, oldest first</param>
-        /// <param name="learningLanguage">Target language for the stories</param>
-        private async Task<List<Story>> GenerateStoriesFromNewWordsAsync(User user, List<NewWord> newWords, string learningLanguage)
+        /// <param name="progress">Progress the words were selected with, null if there was none</param>
+        /// <param name="newWords">Words in the user's current learning language, oldest first</param>
+        /// <param name="storyLanguage">Target language for the stories</param>
+        private async Task<List<Story>> GenerateStoriesFromNewWordsAsync(
+            User user, UserStoryProgress? progress, List<NewWord> newWords, string storyLanguage)
         {
             var userId = user.Id;
+            var wordLanguage = user.CurrentLearningLanguage;
             var startedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            await userRepository.UpdateAsync(
-                _ => new User { LastStoryGenerationAt = startedAt },
-                u => u.Id == userId);
+            if (!await TryClaimNewWordsAsync(userId, wordLanguage, progress, startedAt))
+            {
+                logger.LogInformation("Another run is already using the new words of user {UserId}", userId);
+                return new List<Story>();
+            }
 
             var (stories, handledWordCount) = await GenerateStoriesFromWordBatchesAsync(
                 userId,
                 newWords.Select(w => w.WordText).ToList(),
-                learningLanguage,
+                storyLanguage,
                 user.NativeLanguage,
                 newWords);
 
             if (handledWordCount < newWords.Count)
             {
                 var restoredTo = stories.Count == 0
-                    ? user.LastStoryGenerationAt
+                    ? progress?.LastStoryGenerationAt ?? 0
                     : newWords[handledWordCount].AddedAt - 1;
 
                 // Generation can take minutes, so leave the value alone if another run has replaced it.
-                var restoredRows = await userRepository.UpdateAsync(
-                    _ => new User { LastStoryGenerationAt = restoredTo },
-                    u => u.Id == userId && u.LastStoryGenerationAt == startedAt);
+                var restoredRows = await storyProgressRepository.UpdateAsync(
+                    _ => new UserStoryProgress { LastStoryGenerationAt = restoredTo },
+                    p => p.UserId == userId && p.LearningLanguage == wordLanguage &&
+                         p.LastStoryGenerationAt == startedAt);
 
                 logger.LogWarning(
-                    "{WordCount} new words of user {UserId} did not get a story; LastStoryGenerationAt restored: {Restored}",
+                    "{WordCount} new words of user {UserId} did not get a story; progress restored: {Restored}",
                     newWords.Count - handledWordCount, userId, restoredRows > 0);
             }
 

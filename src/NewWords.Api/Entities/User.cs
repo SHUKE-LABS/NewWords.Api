@@ -61,8 +61,7 @@ namespace NewWords.Api.Entities
         public long? DeletedAt { get; set; }
 
         /// <summary>
-        /// Timestamp when automatic story generation was last started for this user.
-        /// Used to track which words to include in next batch generation.
+        /// No longer used; story progress is kept per language in <see cref="UserStoryProgress"/>.
         /// </summary>
         [SugarColumn(IsNullable = true)]
         public long? LastStoryGenerationAt { get; set; }

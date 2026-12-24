@@ -23,6 +23,7 @@ public class AccountDeletionService(
     IRepositoryBase<StoryWord> storyWordRepository,
     IRepositoryBase<UserFavoriteStory> favoriteRepository,
     IRepositoryBase<UserStoryRead> storyReadRepository,
+    IRepositoryBase<UserStoryProgress> storyProgressRepository,
     IPasswordVerificationService passwordVerificationService,
     IExternalLoginTokenRevocationHook revocationHook,
     ILogger<AccountDeletionService> logger) : IAccountDeletionService
@@ -77,6 +78,7 @@ public class AccountDeletionService(
                 await storyRepository.DeleteAsync(story => ownedStoryIds.Contains(story.Id));
             }
 
+            await storyProgressRepository.DeleteAsync(progress => progress.UserId == userId);
             await userWordRepository.DeleteAsync(word => word.UserId == userId);
             await userSettingsRepository.DeleteAsync(settings => settings.UserId == userId);
             await queryHistoryRepository.DeleteAsync(history => history.UserId == userId);
