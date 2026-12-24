@@ -70,6 +70,7 @@ namespace NewWords.Api.Tests.Services
             _userWordRepoMock.Object,
             _entitlementServiceMock.Object,
             rateLimiter ?? _lookupRateLimiterMock.Object,
+            Mock.Of<IWordAddRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())),
             TimeProvider.System
         );
 
@@ -548,6 +549,7 @@ namespace NewWords.Api.Tests.Services
                 _userWordRepoMock.Object,
                 _entitlementServiceMock.Object,
                 _lookupRateLimiterMock.Object,
+                Mock.Of<IWordAddRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())),
                 TimeProvider.System);
 
             var result = await service.GetUserWordsAsync(1, 10, 1);

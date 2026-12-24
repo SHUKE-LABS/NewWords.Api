@@ -324,6 +324,7 @@ public sealed class VocabularyServiceLookupFormTests : IDisposable
             new UserWordRepository(db),
             entitlement.Object,
             rateLimiter.Object,
+            Mock.Of<IWordAddRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())),
             TimeProvider.System);
     }
 }
