@@ -586,7 +586,7 @@ public class StoryServiceTests
         Func<Task> failingCall = () => service.GenerateStoryWithWordsAsync(CurrentUserId);
 
         await failingCall.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
-        ReadLastStoryGenerationAt(db).Should().Be(previous);
+        ReadStoryProgress(db).Should().Be(previous ?? 0);
 
         List<Story> stories = await service.GenerateStoryWithWordsAsync(CurrentUserId);
 
@@ -606,7 +606,7 @@ public class StoryServiceTests
         StoryService service = CreateGenerationService(db, requests, request => request > 1);
 
         (await service.GenerateMultipleStoriesForUserAsync(CurrentUserId)).Should().BeEmpty();
-        ReadLastStoryGenerationAt(db).Should().Be(previous);
+        ReadStoryProgress(db).Should().Be(previous ?? 0);
 
         List<Story> stories = await service.GenerateMultipleStoriesForUserAsync(CurrentUserId);
 
@@ -649,7 +649,7 @@ public class StoryServiceTests
 
         await act.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
         requests.Should().ContainSingle();
-        ReadLastStoryGenerationAt(db).Should().BeNull();
+        ReadStoryProgress(db).Should().Be(0);
     }
 
     [Fact]
@@ -701,6 +701,77 @@ public class StoryServiceTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task GenerateStories_AfterSwitchingLanguageAndBack_UsesTheWordsAddedBeforeTheSwitch(bool manual)
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 11);
+        db.Ado.ExecuteCommand("""
+            UPDATE WordExplanations SET LearningLanguage = CASE WHEN Id <= 6 THEN 'de' ELSE 'en' END;
+            UPDATE UserWords SET CreatedAt = CASE WHEN Id <= 6 THEN 100 ELSE 200 END;
+            """);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, _ => true);
+        Func<Task> generate = manual
+            ? () => service.GenerateStoryWithWordsAsync(CurrentUserId)
+            : () => service.GenerateStoriesForEligibleUsersAsync();
+
+        foreach (string language in new[] { "en", "de", "en" })
+        {
+            SetLearningLanguage(db, language);
+            await generate();
+            await generate();
+        }
+
+        requests.Should().Equal(
+            "word07, word08, word09, word10, word11",
+            "word01, word02, word03, word04, word05, word06");
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_ForAnotherStoryLanguage_SavesProgressForTheLanguageOfTheWords()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7);
+        List<string> requests = new();
+        StoryService service = CreateGenerationService(db, requests, _ => true);
+
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId, null, "fr")).Should().ContainSingle();
+        (await service.GenerateStoryWithWordsAsync(CurrentUserId, null, "fr")).Should().BeEmpty();
+
+        requests.Should().ContainSingle();
+        ReadStoryProgress(db, "es").Should().NotBeNull();
+        ReadStoryProgress(db, "fr").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1L)]
+    public async Task GenerateStoryWithWordsAsync_WhenAnotherRunTakesTheWordsFirst_MakesNoAiCall(long? previous)
+    {
+        const long otherRunStartedAt = 500;
+        using SqlSugarClient db = CreateDatabase();
+        InsertNewWords(db, 7, previous);
+        List<string> requests = new();
+        // The rate limiter is called after the words are read and before they are claimed.
+        Mock<IStoryGenerationRateLimiter> rateLimiter = new();
+        rateLimiter.Setup(limiter => limiter.TryAcquire(CurrentUserId)).Returns(() =>
+        {
+            db.Ado.ExecuteCommand(
+                $"INSERT OR REPLACE INTO UserStoryProgress VALUES ({CurrentUserId}, 'es', {otherRunStartedAt})");
+            return true;
+        });
+        StoryService service = CreateGenerationService(db, requests, _ => true, rateLimiter.Object);
+
+        Func<Task> act = () => service.GenerateStoryWithWordsAsync(CurrentUserId);
+
+        await act.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
+        requests.Should().BeEmpty();
+        ReadStoryProgress(db).Should().Be(otherRunStartedAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task GenerateMultipleStoriesForUserAsync_KeepsUserChangesMadeDuringGeneration(bool providerWorks)
     {
         const long newerGenerationAt = 99_999_999_999;
@@ -709,8 +780,8 @@ public class StoryServiceTests
         StoryService service = CreateGenerationService(db, new List<string>(), _ =>
         {
             db.Ado.ExecuteCommand($"""
-                UPDATE Users SET CurrentLearningLanguage = 'fr', LastStoryGenerationAt = {newerGenerationAt}
-                WHERE Id = {CurrentUserId}
+                UPDATE Users SET CurrentLearningLanguage = 'fr' WHERE Id = {CurrentUserId};
+                UPDATE UserStoryProgress SET LastStoryGenerationAt = {newerGenerationAt};
                 """);
             return providerWorks;
         });
@@ -719,7 +790,7 @@ public class StoryServiceTests
 
         User user = db.Queryable<User>().Single(u => u.Id == CurrentUserId);
         user.CurrentLearningLanguage.Should().Be("fr");
-        user.LastStoryGenerationAt.Should().Be(newerGenerationAt);
+        ReadStoryProgress(db).Should().Be(newerGenerationAt);
     }
 
     [Fact]
@@ -738,11 +809,11 @@ public class StoryServiceTests
         await act.Should().ThrowAsync<BusinessException>();
         User user = db.Queryable<User>().Single(u => u.Id == CurrentUserId);
         user.CurrentLearningLanguage.Should().Be("fr");
-        user.LastStoryGenerationAt.Should().Be(1);
+        ReadStoryProgress(db).Should().Be(1);
     }
 
     [Fact]
-    public async Task GenerateStoryWithWordsAsync_WhenCustomWordsFail_LeavesLastStoryGenerationAtAlone()
+    public async Task GenerateStoryWithWordsAsync_WhenCustomWordsFail_LeavesStoryProgressAlone()
     {
         using SqlSugarClient db = CreateDatabase();
         InsertNewWords(db, 7, 1);
@@ -751,7 +822,7 @@ public class StoryServiceTests
         Func<Task> act = () => service.GenerateStoryWithWordsAsync(CurrentUserId, new List<string> { "hola" });
 
         await act.Should().ThrowAsync<BusinessException>().WithMessage(ProviderFailureMessage);
-        ReadLastStoryGenerationAt(db).Should().Be(1);
+        ReadStoryProgress(db).Should().Be(1);
     }
 
     [Fact]
@@ -771,7 +842,7 @@ public class StoryServiceTests
         (await act.Should().ThrowAsync<BusinessException>())
             .Which.ErrorCode.Should().Be(StoryConstants.GenerationRateLimitExceededErrorCode);
         requests.Should().HaveCount(2);
-        ReadLastStoryGenerationAt(db).Should().Be(1, "a refused request must leave the new words eligible");
+        ReadStoryProgress(db).Should().Be(1, "a refused request must leave the new words eligible");
 
         clock.Advance(TimeSpan.FromHours(1));
 
@@ -917,6 +988,7 @@ public class StoryServiceTests
             Mock.Of<IRepositoryBase<StoryWord>>(),
             Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
             Mock.Of<IRepositoryBase<UserStoryRead>>(),
+            Mock.Of<IRepositoryBase<UserStoryProgress>>(),
             Mock.Of<IStoryGenerationRateLimiter>());
     }
 
@@ -939,6 +1011,7 @@ public class StoryServiceTests
             storyWordRepository ?? Mock.Of<IRepositoryBase<StoryWord>>(),
             Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
             Mock.Of<IRepositoryBase<UserStoryRead>>(),
+            new RepositoryBase<UserStoryProgress>(db),
             rateLimiter ?? Mock.Of<IStoryGenerationRateLimiter>(limiter => limiter.TryAcquire(It.IsAny<int>())));
     }
 
@@ -987,7 +1060,7 @@ public class StoryServiceTests
     /// <summary>
     /// Inserts the user and words "word01", "word02", ... added at 10, 20, ...
     /// </summary>
-    private static void InsertNewWords(SqlSugarClient db, int count, long? lastStoryGenerationAt = null)
+    private static void InsertNewWords(SqlSugarClient db, int count, long? progress = null)
     {
         InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
         InsertAdditionalStoryGenerationWords(
@@ -996,13 +1069,25 @@ public class StoryServiceTests
             UPDATE WordCollection SET WordText = 'word01' WHERE Id = 1;
             UPDATE UserWords SET CreatedAt = Id * 10;
             DELETE FROM UserWords WHERE Id > {count};
-            UPDATE Users SET LastStoryGenerationAt = {lastStoryGenerationAt?.ToString() ?? "NULL"};
             """);
+        if (progress != null)
+        {
+            db.Ado.ExecuteCommand($"INSERT INTO UserStoryProgress VALUES ({CurrentUserId}, 'es', {progress})");
+        }
     }
 
-    private static long? ReadLastStoryGenerationAt(SqlSugarClient db)
+    private static long? ReadStoryProgress(SqlSugarClient db, string learningLanguage = "es")
     {
-        return db.Queryable<User>().Single(user => user.Id == CurrentUserId).LastStoryGenerationAt;
+        return db.Queryable<UserStoryProgress>()
+            .Where(progress => progress.UserId == CurrentUserId && progress.LearningLanguage == learningLanguage)
+            .ToList()
+            .SingleOrDefault()?.LastStoryGenerationAt;
+    }
+
+    private static void SetLearningLanguage(SqlSugarClient db, string learningLanguage)
+    {
+        db.Ado.ExecuteCommand(
+            $"UPDATE Users SET CurrentLearningLanguage = '{learningLanguage}' WHERE Id = {CurrentUserId}");
     }
 
     private static void InsertAdditionalStoryGenerationWords(
@@ -1152,6 +1237,12 @@ public class StoryServiceTests
                 UpdatedAt INTEGER NULL,
                 DeletedAt INTEGER NULL,
                 LastStoryGenerationAt INTEGER NULL
+            );
+            CREATE TABLE UserStoryProgress (
+                UserId INTEGER NOT NULL,
+                LearningLanguage TEXT NOT NULL,
+                LastStoryGenerationAt INTEGER NOT NULL,
+                PRIMARY KEY (UserId, LearningLanguage)
             );
             CREATE TABLE WordCollection (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,

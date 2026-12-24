@@ -33,6 +33,7 @@ public class AccountDeletionServiceTests
     private readonly Mock<IRepositoryBase<StoryWord>> _storyWordRepository = new();
     private readonly Mock<IRepositoryBase<UserFavoriteStory>> _favoriteRepository = new();
     private readonly Mock<IRepositoryBase<UserStoryRead>> _storyReadRepository = new();
+    private readonly Mock<IRepositoryBase<UserStoryProgress>> _storyProgressRepository = new();
     private readonly Mock<IPasswordVerificationService> _passwordVerificationService = new();
     private readonly Mock<IAppleSignInClient> _appleSignInClient = new();
     private readonly Mock<IExternalLoginTokenRevocationHook> _revocationHook = new();
@@ -54,6 +55,7 @@ public class AccountDeletionServiceTests
         SetupDelete(_storyWordRepository);
         SetupDelete(_favoriteRepository);
         SetupDelete(_storyReadRepository);
+        SetupDelete(_storyProgressRepository);
         _userWordRepository
             .Setup(repository => repository.DeleteAsync(It.IsAny<Expression<Func<UserWord, bool>>>()))
             .ReturnsAsync(true);
@@ -107,6 +109,11 @@ public class AccountDeletionServiceTests
             .Setup(repository => repository.DeleteAsync(It.IsAny<Expression<Func<UserStoryRead, bool>>>()))
             .Callback<Expression<Func<UserStoryRead, bool>>>(filter => readFilters.Add(filter))
             .ReturnsAsync(true);
+        var progressFilters = new List<Expression<Func<UserStoryProgress, bool>>>();
+        _storyProgressRepository
+            .Setup(repository => repository.DeleteAsync(It.IsAny<Expression<Func<UserStoryProgress, bool>>>()))
+            .Callback<Expression<Func<UserStoryProgress, bool>>>(filter => progressFilters.Add(filter))
+            .ReturnsAsync(true);
         Expression<Func<StoryWord, bool>>? storyWordFilter = null;
         _storyWordRepository
             .Setup(repository => repository.DeleteAsync(It.IsAny<Expression<Func<StoryWord, bool>>>()))
@@ -154,6 +161,9 @@ public class AccountDeletionServiceTests
         readFilters.Should().HaveCount(2);
         readFilters[0].Compile()(new UserStoryRead { UserId = DeletedUserId, StoryId = 200 }).Should().BeTrue();
         readFilters[1].Compile()(new UserStoryRead { UserId = 7, StoryId = 101 }).Should().BeTrue();
+        var progressFilter = progressFilters.Should().ContainSingle().Which.Compile();
+        progressFilter(new UserStoryProgress { UserId = DeletedUserId, LearningLanguage = "de" }).Should().BeTrue();
+        progressFilter(new UserStoryProgress { UserId = 7, LearningLanguage = "de" }).Should().BeFalse();
         storyWordFilter.Should().NotBeNull();
         storyWordFilter!.Compile()(new StoryWord { StoryId = 100 }).Should().BeTrue();
         storyWordFilter.Compile()(new StoryWord { StoryId = 200 }).Should().BeFalse();
@@ -451,6 +461,7 @@ public class AccountDeletionServiceTests
             _storyWordRepository.Object,
             _favoriteRepository.Object,
             _storyReadRepository.Object,
+            _storyProgressRepository.Object,
             _passwordVerificationService.Object,
             revocationHook ?? _revocationHook.Object,
             _logger.Object);

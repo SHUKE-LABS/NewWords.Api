@@ -183,6 +183,14 @@ It then repairs explanations stored under such a neighbour's row: it creates the
 Words that a learner saved with the other word's explanation stay as they are, because the database
 does not record what was typed. The migration is idempotent and is applied before the service restart.
 
+### 22: Story Progress per Language
+This migration creates `UserStoryProgress`, which replaces `Users.LastStoryGenerationAt` with one value
+per user and learning language. The old column stays, because the previous version still uses it until
+the restart. For each user and language with stories from the user's own words, the script adds a row
+with the time the newest used word was added. Words added after that can be used again, including words
+lost by an earlier language switch. Stories from custom words are not counted. Existing rows are never
+changed, so the migration is idempotent. It is applied before the service restart.
+
 ## Migration Steps
 
 ### Phase 1: Analysis
