@@ -50,7 +50,7 @@ namespace NewWords.Api.Services.interfaces
 
         /// <summary>
         /// Generates multiple stories for a user based on their new vocabulary since last generation.
-        /// Each story contains up to MaxWordsPerStory words.
+        /// Each story contains up to MaxWordsPerStory words, fewer if the words are long.
         /// </summary>
         /// <param name="userId">User ID</param>
         /// <returns>

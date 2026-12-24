@@ -44,6 +44,23 @@ namespace NewWords.Api.Tests.Models
         }
 
         [Fact]
+        public void Words_EntryAtMaxLength_PassesValidation()
+        {
+            var results = Validate(new GenerateStoryRequest { Words = new List<string> { "hola", new('a', 255) } });
+
+            results.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Words_EntryOverMaxLength_FailsValidation()
+        {
+            var results = Validate(new GenerateStoryRequest { Words = new List<string> { "hola", new('a', 256) } });
+
+            results.Should().ContainSingle()
+                .Which.MemberNames.Should().Contain(nameof(GenerateStoryRequest.Words));
+        }
+
+        [Fact]
         public void Words_Null_PassesValidation()
         {
             var results = Validate(new GenerateStoryRequest { Words = null });
