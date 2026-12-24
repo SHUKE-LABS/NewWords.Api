@@ -88,9 +88,10 @@ runtime, so production must allow outbound HTTPS access to Google's authenticati
 Google links an existing account only when both Google and NewWords report the email as verified.
 An existing unverified email is refused with instructions to verify it in Settings first.
 
-For a Google-only account, `DELETE /account/delete` accepts an optional JSON body
-`{"idToken":"<fresh Google ID token>"}`. Password-account clients may continue sending the
-existing empty body; the token must not be placed in a query string.
+`DELETE /account/delete` uses the current JWT session. Accounts with a password must send a JSON
+body containing `{"password":"<account password>"}`; Google-only accounts may
+send an empty body. Legacy `{"idToken":"..."}` bodies are ignored, and do not satisfy the
+password requirement for password accounts.
 
 ### Production operator steps
 
@@ -110,15 +111,17 @@ language values. Apple subjects are matched first. A verified non-relay email ma
 private-relay emails never link by email, but a first-time relay sign-in creates an account using
 that relay address. An already-used relay address and a token without an email are rejected.
 
-For an Apple-only account, `DELETE /account/delete` accepts the same optional JSON body as Google
-(`{"idToken":"<fresh Apple ID token>"}`). Stored Apple refresh tokens are revoked before local
+For an Apple-only account, `DELETE /account/delete` uses the current JWT session and accepts an
+empty body. Accounts with a password must send `{"password":"<account password>"}` instead;
+legacy `idToken` fields are ignored. Stored Apple refresh tokens are revoked before local
 deletion; a provider outage is logged and does not block deletion.
 
 All password, Google, and Apple login responses include the existing language fields plus the
-boolean `languageSetupCompleted`. `GET /User/MyProfile` exposes the same persisted value for account
-restoration. Email registration sets it to `true` because both language fields are required. The
-flag is controlled by registration and successful language updates; it is not an accepted update
-request field.
+boolean `languageSetupCompleted`. `GET /User/MyProfile` exposes that persisted value and the
+boolean `hasPassword`; the latter tells the client whether account deletion needs a password.
+Email registration sets `languageSetupCompleted` to `true` because both language fields are
+required. The flag is controlled by registration and successful language updates; it is not an
+accepted update request field.
 
 ### Production operator steps
 

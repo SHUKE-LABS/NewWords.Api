@@ -15,7 +15,8 @@ namespace NewWords.Api.Services
     public class AuthService(
         Repositories.IUserRepository userRepository,
         IGoogleAuthService googleAuthService,
-        IAppleAuthService appleAuthService)
+        IAppleAuthService appleAuthService,
+        IPasswordVerificationService passwordVerificationService)
         : IAuthService
     {
         public async Task<UserSession> RegisterAsync(RegisterRequest request, JwtConfig jwtConfig)
@@ -168,22 +169,7 @@ namespace NewWords.Api.Services
                 return (false, null);
             }
 
-            // bcrypt hashes are prefixed with "$2"; legacy hashes are plain SHA256 hex.
-            if (user.PasswordHash.StartsWith("$2"))
-            {
-                return (BCrypt.Net.BCrypt.Verify(password, user.PasswordHash), user);
-            }
-
-            // Legacy single-round SHA256. On successful login, transparently
-            // upgrade the stored hash to bcrypt so users migrate over time.
-            var isLegacyValid = user.PasswordHash.Equals(CommonHelper.CalculateSha256Hash(password + user.Salt));
-            if (isLegacyValid)
-            {
-                user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 11);
-                await userRepository.UpdateAsync(user);
-            }
-
-            return (isLegacyValid, user);
+            return (await passwordVerificationService.VerifyAsync(user, password), user);
         }
     }
 }

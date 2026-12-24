@@ -279,21 +279,6 @@ public class GoogleAuthServiceTests
     }
 
     [Fact]
-    public async Task IsTokenLinkedToUserAsync_MatchesSubject()
-    {
-        _verifier.Setup(verifier => verifier.VerifyAsync("fresh-token"))
-            .ReturnsAsync(Payload("google-subject", "user@example.com", true));
-        _externalLoginRepository
-            .Setup(repository => repository.GetFirstOrDefaultAsync(
-                It.IsAny<Expression<Func<UserExternalLogin, bool>>>(), null))
-            .ReturnsAsync(new UserExternalLogin { UserId = 42 });
-
-        var result = await CreateService().IsTokenLinkedToUserAsync(42, "fresh-token");
-
-        result.Should().BeTrue();
-    }
-
-    [Fact]
     public async Task GoogleIdTokenVerifier_EmptyToken_ReturnsHandledError()
     {
         var verifier = new GoogleIdTokenVerifier(

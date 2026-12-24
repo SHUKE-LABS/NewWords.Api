@@ -30,6 +30,7 @@ namespace NewWords.Api.Services
                 NativeLanguage = user.NativeLanguage,
                 CurrentLearningLanguage = user.CurrentLearningLanguage,
                 LanguageSetupCompleted = user.LanguageSetupCompleted,
+                HasPassword = !string.IsNullOrWhiteSpace(user.PasswordHash),
                 CreatedAt = user.CreatedAt
             };
         }

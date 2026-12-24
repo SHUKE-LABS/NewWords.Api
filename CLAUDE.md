@@ -135,8 +135,10 @@ relay addresses never link an existing account by email, but create a new accoun
   `:PrivateKeyB64`. Redis is registered last and shadows the substituted appsettings values.
 - **Apple Developer setup**: enable Sign in with Apple on App ID `com.shukebeta.newwords` and
   create the key. A Services ID is not needed for the native flow; it is a future web-flow step.
-- **Deletion**: Apple refresh-token revocation failures are logged and never block local account
-  deletion. The API requires a fresh Apple token linked to the current user for Apple-only accounts.
+- **Deletion**: Password-backed accounts must re-enter their password; Google- or Apple-only
+  accounts use the current JWT session without a second provider sign-in. Legacy `idToken` fields
+  are ignored. Apple refresh-token revocation failures are logged and never block local account
+  deletion.
 
 ### Free-word cap policy for legacy accounts (issue #47)
 The 500-word free cap applies uniformly to every non-premium account, including accounts created
