@@ -6,6 +6,7 @@ using NewWords.Api.Entities;
 using Api.Framework.Extensions;
 using Api.Framework.Helper;
 using Api.Framework.Models;
+using NewWords.Api.Constants;
 using NewWords.Api.Models;
 using NewWords.Api.Exceptions;
 using NewWords.Api.Services.interfaces;
@@ -16,7 +17,8 @@ namespace NewWords.Api.Services
         Repositories.IUserRepository userRepository,
         IGoogleAuthService googleAuthService,
         IAppleAuthService appleAuthService,
-        IPasswordVerificationService passwordVerificationService)
+        IPasswordVerificationService passwordVerificationService,
+        IFailedLoginRateLimiter failedLoginRateLimiter)
         : IAuthService
     {
         public async Task<UserSession> RegisterAsync(RegisterRequest request, JwtConfig jwtConfig)
@@ -82,6 +84,14 @@ namespace NewWords.Api.Services
                 throw new BusinessException("User not found");
             }
 
+            // Taken before the password check so parallel attempts cannot pass the limit.
+            if (!failedLoginRateLimiter.TryAcquire(user.Id))
+            {
+                throw new BusinessException(
+                    "Too many failed sign-in attempts. Please try again later.",
+                    AuthConstants.FailedLoginLimitExceededErrorCode);
+            }
+
             var validateResult = await _IsValidLogin(email, loginRequest.Password);
             if (!validateResult.isValidLogin)
             {
@@ -92,6 +102,8 @@ namespace NewWords.Api.Services
             {
                 throw new BusinessException("Sorry, your account has been deleted");
             }
+
+            failedLoginRateLimiter.Clear(user.Id);
 
             var claims = TokenHelper.ClaimsGenerator(user.Id, user.Id.ToString(), user.Email);
             var token = TokenHelper.JwtTokenGenerator(claims, jwtConfig.Issuer, jwtConfig.SymmetricSecurityKey, jwtConfig.TokenExpiresInDays);

@@ -64,6 +64,15 @@ namespace NewWords.Api.Services
             }
         }
 
+        /// <summary>Forgets every slot <paramref name="userId"/> has taken.</summary>
+        public void Clear(int userId)
+        {
+            lock (_gate)
+            {
+                _buckets.Remove(userId);
+            }
+        }
+
         private void PruneExpiredBuckets(DateTimeOffset cutoff)
         {
             List<int>? emptyUsers = null;

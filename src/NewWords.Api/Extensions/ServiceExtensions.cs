@@ -51,6 +51,7 @@ public static class ServiceExtensions
         services.AddSingleton<IWordLookupRateLimiter, WordLookupRateLimiter>();
         services.AddSingleton<IWordAddRateLimiter, WordAddRateLimiter>();
         services.AddSingleton<IStoryGenerationRateLimiter, StoryGenerationRateLimiter>();
+        services.AddSingleton<IFailedLoginRateLimiter, FailedLoginRateLimiter>();
         services.AddSingleton<IVocabularyService, VocabularyService>();
         services.AddSingleton<IReviewService, ReviewService>();
         services.AddSingleton<IStoryService, StoryService>();
