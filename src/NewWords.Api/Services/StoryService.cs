@@ -2,6 +2,7 @@ using Api.Framework;
 using Api.Framework.Models;
 using NewWords.Api.Constants;
 using NewWords.Api.Entities;
+using NewWords.Api.Exceptions;
 using NewWords.Api.Models.DTOs.Stories;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services.interfaces;
@@ -257,8 +258,7 @@ namespace NewWords.Api.Services
 
                 // Prepare word list for story generation
                 List<string> wordsForStory;
-                List<WordCollection>? wordCollections = null;
-                bool usingRecentWords;
+                List<NewWord>? recentWords = null;
 
                 if (customWords != null && customWords.Any())
                 {
@@ -278,21 +278,17 @@ namespace NewWords.Api.Services
                             userId, wordsForStory.Count, StoryConstants.MaxCustomWordsPerRequest);
                         return new List<Story>();
                     }
-
-                    usingRecentWords = false;
                 }
                 else
                 {
                     // Use recent vocabulary words
-                    var recentWordCollections = await GetUserRecentWordsAsync(userId);
-                    if (recentWordCollections.Count < StoryConstants.MinWordsForStory)
+                    recentWords = await GetUserWordsAddedSinceAsync(userId, user.LastStoryGenerationAt ?? 0);
+                    if (recentWords.Count < StoryConstants.MinWordsForStory)
                     {
-                        logger.LogInformation($"User {userId} doesn't have enough recent words for story generation. Found: {recentWordCollections.Count}");
+                        logger.LogInformation($"User {userId} doesn't have enough recent words for story generation. Found: {recentWords.Count}");
                         return new List<Story>();
                     }
-                    wordsForStory = recentWordCollections.Select(w => w.WordText).ToList();
-                    wordCollections = recentWordCollections; // Save for StoryWords relationships
-                    usingRecentWords = true;
+                    wordsForStory = recentWords.Select(w => w.WordText).ToList();
                 }
 
                 if (wordsForStory.Count == 0)
@@ -301,28 +297,31 @@ namespace NewWords.Api.Services
                     return new List<Story>();
                 }
 
-                // Update LastStoryGenerationAt BEFORE generation if using recent words to prevent race conditions
-                if (usingRecentWords)
+                List<Story> generatedStories;
+                if (recentWords != null)
                 {
-                    var generationStartTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    user.LastStoryGenerationAt = generationStartTime;
-                    await db.Updateable(user).ExecuteCommandAsync();
-
-                    logger.LogInformation($"Starting manual generation with recent words for user {userId} at timestamp {generationStartTime}");
+                    logger.LogInformation($"Starting manual generation with recent words for user {userId}");
+                    generatedStories = await GenerateStoriesFromNewWordsAsync(user, recentWords, targetLanguage);
+                }
+                else
+                {
+                    (generatedStories, _) = await GenerateStoriesFromWordBatchesAsync(
+                        userId,
+                        wordsForStory,
+                        targetLanguage,
+                        user.NativeLanguage);
                 }
 
-                // Use core batch generation method.
-                var generatedStories = await GenerateStoriesFromWordBatchesAsync(
-                    userId,
-                    wordsForStory,
-                    targetLanguage,
-                    user.NativeLanguage,
-                    wordCollections);
+                logger.LogInformation($"Manual story generation completed for user {userId}: {generatedStories.Count} stories generated (using {(recentWords != null ? "recent words" : "custom words")})");
 
-                logger.LogInformation($"Manual story generation completed for user {userId}: {generatedStories.Count} stories generated (using {(usingRecentWords ? "recent words" : "custom words")})");
+                if (generatedStories.Count == 0)
+                {
+                    throw new BusinessException("Could not generate a story right now. Please try again.");
+                }
+
                 return generatedStories;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not BusinessException)
             {
                 logger.LogError(ex, $"Error generating stories for user {userId}");
                 return new List<Story>();
@@ -351,21 +350,8 @@ namespace NewWords.Api.Services
                     return new List<Story>();
                 }
 
-                // Set generation timestamp BEFORE starting generation to prevent race conditions
-                var generationStartTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                user.LastStoryGenerationAt = generationStartTime;
-                await db.Updateable(user).ExecuteCommandAsync();
-
-                logger.LogInformation($"Starting automatic generation of {newWords.Count} words for user {userId} at timestamp {generationStartTime}");
-
-                // Use core batch generation method.
-                var wordsForStory = newWords.Select(w => w.WordText).ToList();
-                var generatedStories = await GenerateStoriesFromWordBatchesAsync(
-                    userId,
-                    wordsForStory,
-                    user.CurrentLearningLanguage,
-                    user.NativeLanguage,
-                    newWords);
+                logger.LogInformation($"Starting automatic generation of {newWords.Count} words for user {userId}");
+                var generatedStories = await GenerateStoriesFromNewWordsAsync(user, newWords, user.CurrentLearningLanguage);
 
                 logger.LogInformation($"Automatic story generation completed for user {userId}: {generatedStories.Count} stories generated");
                 return generatedStories;
@@ -413,55 +399,97 @@ namespace NewWords.Api.Services
             }
         }
 
-        private async Task<List<WordCollection>> GetUserRecentWordsAsync(int userId)
+        /// <summary>
+        /// Gets the words the user added after <paramref name="sinceTimestamp"/>, oldest first.
+        /// A word linked through several UserWords rows is dated by its newest one, so moving
+        /// LastStoryGenerationAt back to a later word does not make it eligible again.
+        /// </summary>
+        private async Task<List<NewWord>> GetUserWordsAddedSinceAsync(int userId, long sinceTimestamp)
         {
-            return await db.Queryable<WordCollection>()
-                .InnerJoin<WordExplanation>((wc, we) => wc.Id == we.WordCollectionId)
-                .InnerJoin<UserWord>((wc, we, uw) => we.Id == uw.WordExplanationId)
-                .InnerJoin<User>((wc, we, uw, u) => uw.UserId == u.Id)
-                .Where((wc, we, uw, u) => uw.UserId == userId &&
-                                          uw.CreatedAt > (u.LastStoryGenerationAt ?? 0) &&
-                                          we.LearningLanguage == u.CurrentLearningLanguage)
-                .Select((wc, we, uw, u) => wc)
-                .Distinct()
-                .ToListAsync();
-        }
-
-        private async Task<List<WordCollection>> GetUserWordsAddedSinceAsync(int userId, long sinceTimestamp)
-        {
-            return await db.Queryable<WordCollection>()
+            var words = await db.Queryable<WordCollection>()
                 .InnerJoin<WordExplanation>((wc, we) => wc.Id == we.WordCollectionId)
                 .InnerJoin<UserWord>((wc, we, uw) => we.Id == uw.WordExplanationId)
                 .InnerJoin<User>((wc, we, uw, u) => uw.UserId == u.Id)
                 .Where((wc, we, uw, u) => uw.UserId == userId &&
                                           uw.CreatedAt > sinceTimestamp &&
                                           we.LearningLanguage == u.CurrentLearningLanguage)
-                .Select((wc, we, uw, u) => wc)
-                .Distinct()
+                .GroupBy((wc, we, uw, u) => new { wc.Id, wc.WordText })
+                .Select((wc, we, uw, u) => new NewWord
+                {
+                    Id = wc.Id,
+                    WordText = wc.WordText,
+                    AddedAt = SqlFunc.AggregateMax(uw.CreatedAt)
+                })
                 .ToListAsync();
+
+            return words.OrderBy(w => w.AddedAt).ThenBy(w => w.Id).ToList();
+        }
+
+        /// <summary>
+        /// Generates stories from the user's new words. LastStoryGenerationAt is saved before
+        /// generation so that two runs do not use the same words, and moved back afterwards if
+        /// some words did not get a story.
+        /// </summary>
+        /// <param name="user">User as loaded before generation</param>
+        /// <param name="newWords">Words to use, oldest first</param>
+        /// <param name="learningLanguage">Target language for the stories</param>
+        private async Task<List<Story>> GenerateStoriesFromNewWordsAsync(User user, List<NewWord> newWords, string learningLanguage)
+        {
+            var userId = user.Id;
+            var startedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            await userRepository.UpdateAsync(
+                _ => new User { LastStoryGenerationAt = startedAt },
+                u => u.Id == userId);
+
+            var (stories, handledWordCount) = await GenerateStoriesFromWordBatchesAsync(
+                userId,
+                newWords.Select(w => w.WordText).ToList(),
+                learningLanguage,
+                user.NativeLanguage,
+                newWords);
+
+            if (handledWordCount < newWords.Count)
+            {
+                var restoredTo = stories.Count == 0
+                    ? user.LastStoryGenerationAt
+                    : newWords[handledWordCount].AddedAt - 1;
+
+                // Generation can take minutes, so leave the value alone if another run has replaced it.
+                var restoredRows = await userRepository.UpdateAsync(
+                    _ => new User { LastStoryGenerationAt = restoredTo },
+                    u => u.Id == userId && u.LastStoryGenerationAt == startedAt);
+
+                logger.LogWarning(
+                    "{WordCount} new words of user {UserId} did not get a story; LastStoryGenerationAt restored: {Restored}",
+                    newWords.Count - handledWordCount, userId, restoredRows > 0);
+            }
+
+            return stories;
         }
 
         /// <summary>
         /// Core batch generation method shared by both automatic and manual story generation.
         /// Generates multiple stories from a list of words, handling batching and story creation.
+        /// Stops at the first batch that fails.
         /// </summary>
         /// <param name="userId">User ID</param>
         /// <param name="words">List of words to generate stories from</param>
         /// <param name="learningLanguage">Target language for the stories</param>
-        /// <param name="wordCollections">Optional word collections for StoryWords relationships</param>
-        /// <returns>List of generated stories</returns>
-        private async Task<List<Story>> GenerateStoriesFromWordBatchesAsync(
+        /// <param name="newWords">Optional new words for StoryWords relationships</param>
+        /// <returns>Generated stories, and how many leading words were handled before a batch failed</returns>
+        private async Task<(List<Story> Stories, int HandledWordCount)> GenerateStoriesFromWordBatchesAsync(
             int userId,
             List<string> words,
             string learningLanguage,
             string nativeLanguage,
-            List<WordCollection>? wordCollections = null)
+            List<NewWord>? newWords = null)
         {
             var generatedStories = new List<Story>();
+            var handledWordCount = 0;
 
             if (words.Count == 0)
             {
-                return generatedStories;
+                return (generatedStories, handledWordCount);
             }
 
             // Group words into batches for multiple stories
@@ -477,6 +505,7 @@ namespace NewWords.Api.Services
                     if (wordBatch.Count == 0)
                     {
                         logger.LogInformation("Skipping empty story batch for user {UserId}", userId);
+                        handledWordCount += rawWordBatch.Count;
                         continue;
                     }
 
@@ -504,15 +533,16 @@ namespace NewWords.Api.Services
                         var reusedStoryId = await storyRepository.InsertReturnIdentityAsync(reusedStory);
                         reusedStory.Id = reusedStoryId;
 
-                        if (wordCollections != null)
+                        if (newWords != null)
                         {
-                            var relatedWordCollections = wordCollections
+                            var relatedWords = newWords
                                 .Where(w => wordBatch.Contains(w.WordText.Trim(), StringComparer.Ordinal))
                                 .ToList();
-                            await SaveStoryWordsAsync(reusedStoryId, relatedWordCollections);
+                            await SaveStoryWordsAsync(reusedStoryId, relatedWords);
                         }
 
                         generatedStories.Add(reusedStory);
+                        handledWordCount += rawWordBatch.Count;
                         logger.LogInformation(
                             "Story batch reused for user {UserId}; SourceStoryId: {SourceStoryId}; Words: {WordList}",
                             userId,
@@ -526,7 +556,7 @@ namespace NewWords.Api.Services
                     if (string.IsNullOrWhiteSpace(storyContent))
                     {
                         logger.LogWarning($"Failed to generate story content for user {userId} with words: {string.Join(", ", wordBatch)}");
-                        continue;
+                        break;
                     }
 
                     // Create story entity
@@ -545,16 +575,17 @@ namespace NewWords.Api.Services
                     var storyId = await storyRepository.InsertReturnIdentityAsync(story);
                     story.Id = storyId;
 
-                    // Save story-word relationships if word collections are provided
-                    if (wordCollections != null)
+                    // Save story-word relationships if new words are provided
+                    if (newWords != null)
                     {
-                        var relatedWordCollections = wordCollections
+                        var relatedWords = newWords
                             .Where(w => wordBatch.Contains(w.WordText.Trim(), StringComparer.Ordinal))
                             .ToList();
-                        await SaveStoryWordsAsync(storyId, relatedWordCollections);
+                        await SaveStoryWordsAsync(storyId, relatedWords);
                     }
 
                     generatedStories.Add(story);
+                    handledWordCount += rawWordBatch.Count;
                     logger.LogInformation(
                         "Story batch generated for user {UserId}; StoryId: {StoryId}; Words: {WordList}",
                         userId,
@@ -571,11 +602,12 @@ namespace NewWords.Api.Services
                         "Failed to generate story for user {UserId} with batch: {WordList}",
                         userId,
                         string.Join(", ", rawWordBatch));
+                    break;
                 }
             }
 
             logger.LogInformation($"Generated {generatedStories.Count} stories for user {userId}");
-            return generatedStories;
+            return (generatedStories, handledWordCount);
         }
 
         private static List<List<string>> CreateWordBatches(List<string> words, int maxWordsPerBatch)
@@ -710,7 +742,7 @@ namespace NewWords.Api.Services
             return string.Join(", ", NormalizeWordBatch(storyWords.Split(',')));
         }
 
-        private async Task SaveStoryWordsAsync(long storyId, List<WordCollection> words)
+        private async Task SaveStoryWordsAsync(long storyId, List<NewWord> words)
         {
             var storyWords = words.Select(w => new StoryWord
             {
@@ -722,6 +754,14 @@ namespace NewWords.Api.Services
             {
                 await storyWordRepository.InsertAsync(storyWord);
             }
+        }
+
+        /// <summary>A word the user added since the last story generation.</summary>
+        private sealed class NewWord
+        {
+            public long Id { get; set; }
+            public string WordText { get; set; } = string.Empty;
+            public long AddedAt { get; set; }
         }
     }
 }
