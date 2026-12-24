@@ -129,7 +129,12 @@ public static class SpeechAnnotationParser
     private static int GetContentStart(string text)
     {
         var contentStart = 0;
-        if (text.AsSpan().StartsWith(TargetToken, StringComparison.Ordinal))
+        while (contentStart < text.Length && char.IsWhiteSpace(text[contentStart]))
+        {
+            contentStart++;
+        }
+
+        if (text.AsSpan(contentStart).StartsWith(TargetToken, StringComparison.Ordinal))
         {
             contentStart += TargetToken.Length;
             while (contentStart < text.Length && char.IsWhiteSpace(text[contentStart]))

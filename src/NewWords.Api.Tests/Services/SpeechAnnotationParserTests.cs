@@ -51,6 +51,8 @@ public class SpeechAnnotationParserTests
     [InlineData("[[target“a b”]]", "“a b”")]
     [InlineData("[[targetLa casa]]", "La casa")]
     [InlineData("[[a b]]", "a b")]
+    [InlineData("[[ word]]", "word")]
+    [InlineData("[[ target: word]]", "word")]
     public void Normalize_RecognizesMarkerVariantsAndCanonicalizesPersistedSource(
         string input,
         string expected)
