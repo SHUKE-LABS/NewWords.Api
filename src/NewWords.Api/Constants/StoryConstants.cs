@@ -33,11 +33,6 @@ namespace NewWords.Api.Constants
         public const int MinRecentWordsForAutomaticGeneration = 5;
 
         /// <summary>
-        /// Time window in hours to check for duplicate stories.
-        /// </summary>
-        public const int DuplicateCheckHours = 24;
-
-        /// <summary>
         /// Days to look back for recent vocabulary words.
         /// </summary>
         public const int RecentWordsDays = 7;
