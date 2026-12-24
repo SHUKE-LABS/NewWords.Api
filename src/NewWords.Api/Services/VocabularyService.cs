@@ -454,9 +454,7 @@ namespace NewWords.Api.Services
             }
 
             // 6. Try to generate explanation with unused agents one by one
-            string newMarkdown = string.Empty;
-            SpeechAnnotationResult? annotationResult = null;
-            Agent? successfullyUsedAgent = null;
+            WordExplanation? newExplanation = null;
 
             foreach (var agent in unusedAgents)
             {
@@ -470,19 +468,24 @@ namespace NewWords.Api.Services
                         learningLangName,
                         explanationLangName);
 
-                    annotationResult = NormalizeExplanationResult(generatedResult);
-                    if (!annotationResult.IsRecoverable)
+                    if (!generatedResult.IsSuccess)
                     {
-                        throw new InvalidOperationException("Generated explanation did not contain recoverable Markdown.");
+                        throw new InvalidOperationException(generatedResult.ErrorMessage);
                     }
 
-                    newMarkdown = annotationResult.CleanMarkdown;
-
-                    if (!string.IsNullOrWhiteSpace(newMarkdown))
+                    newExplanation = BuildExplanation(
+                        currentExplanation.WordCollectionId,
+                        currentExplanation.WordText,
+                        currentExplanation.LearningLanguage,
+                        currentExplanation.ExplanationLanguage,
+                        generatedResult,
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    if (newExplanation != null)
                     {
-                        successfullyUsedAgent = agent;
                         break; // Success!
                     }
+
+                    throw new InvalidOperationException("Generated explanation did not contain recoverable Markdown.");
                 }
                 catch (Exception ex)
                 {
@@ -492,26 +495,13 @@ namespace NewWords.Api.Services
                 }
             }
 
-            if (successfullyUsedAgent == null || string.IsNullOrWhiteSpace(newMarkdown))
+            if (newExplanation == null)
             {
                 logger.LogError($"Failed to refresh explanation for '{currentExplanation.WordText}' with any of the {unusedAgents.Count} unused agents.");
                 throw new InvalidOperationException("Failed to refresh explanation with any available unused agent.");
             }
 
-            // 7. Create new explanation record
-            var newExplanation = new WordExplanation
-            {
-                WordCollectionId = currentExplanation.WordCollectionId,
-                WordText = currentExplanation.WordText,
-                LearningLanguage = currentExplanation.LearningLanguage,
-                ExplanationLanguage = currentExplanation.ExplanationLanguage,
-                MarkdownExplanation = newMarkdown,
-                AnnotatedMarkdownExplanation = annotationResult!.PersistedSource,
-                SpeechRanges = annotationResult.SpeechRanges.ToList(),
-                ProviderModelName = $"{successfullyUsedAgent.Provider}:{successfullyUsedAgent.ModelName}",
-                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            };
-
+            // 7. Store the new explanation
             var newExplanationId = await wordExplanationRepository.InsertReturnIdentityAsync(newExplanation);
             newExplanation.Id = newExplanationId;
 
@@ -665,13 +655,40 @@ namespace NewWords.Api.Services
             logger.LogInformation("Reusing AI result for word '{WordText}' from provider {Provider}",
                 wordText, aiResult.ModelName);
 
-            var annotationResult = NormalizeExplanationResult(aiResult);
-            if (!annotationResult.IsRecoverable)
+            var newExplanation = BuildExplanation(
+                    wordCollectionId,
+                    wordText,
+                    learningLanguageCode,
+                    explanationLanguageCode,
+                    aiResult,
+                    DateTime.UtcNow.ToUnixTimeSeconds())
+                ?? throw new BusinessException("Could not generate a usable explanation for this word right now. Please try again.");
+            var newExplanationId = await wordExplanationRepository.InsertReturnIdentityAsync(newExplanation);
+            newExplanation.Id = newExplanationId;
+            return newExplanation;
+        }
+
+        /// <summary>
+        /// Turns a successful AI result into a row ready to insert, or null when it holds no usable Markdown.
+        /// </summary>
+        internal static WordExplanation? BuildExplanation(
+            long wordCollectionId,
+            string wordText,
+            string learningLanguageCode,
+            string explanationLanguageCode,
+            ExplanationResult result,
+            long createdAt)
+        {
+            var source = !string.IsNullOrEmpty(result.AnnotatedMarkdown)
+                ? result.AnnotatedMarkdown
+                : result.Markdown ?? string.Empty;
+            var annotationResult = SpeechAnnotationParser.Normalize(source);
+            if (!annotationResult.IsRecoverable || string.IsNullOrWhiteSpace(annotationResult.CleanMarkdown))
             {
-                throw new BusinessException("Could not generate a usable explanation for this word right now. Please try again.");
+                return null;
             }
 
-            var newExplanation = new WordExplanation
+            return new WordExplanation
             {
                 WordCollectionId = wordCollectionId,
                 WordText = wordText,
@@ -680,21 +697,9 @@ namespace NewWords.Api.Services
                 MarkdownExplanation = annotationResult.CleanMarkdown,
                 AnnotatedMarkdownExplanation = annotationResult.PersistedSource,
                 SpeechRanges = annotationResult.SpeechRanges.ToList(),
-                ProviderModelName = aiResult.ModelName,
-                CreatedAt = DateTime.UtcNow.ToUnixTimeSeconds(),
+                ProviderModelName = result.ModelName,
+                CreatedAt = createdAt,
             };
-            var newExplanationId = await wordExplanationRepository.InsertReturnIdentityAsync(newExplanation);
-            newExplanation.Id = newExplanationId;
-            return newExplanation;
-        }
-
-        private static SpeechAnnotationResult NormalizeExplanationResult(ExplanationResult result)
-        {
-            var source = !string.IsNullOrEmpty(result.AnnotatedMarkdown)
-                ? result.AnnotatedMarkdown
-                : result.Markdown ?? string.Empty;
-
-            return SpeechAnnotationParser.Normalize(source);
         }
 
         private static void MaterializeSpeechRanges(WordExplanation explanation)

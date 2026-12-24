@@ -68,6 +68,7 @@ Production deploy is **manually gated**, not push-triggered. A merge to `master`
 - **DatabaseConnectionOptions**: MySQL connection settings
 - **Jwt**: JWT authentication configuration  
 - **Agents**: LLM provider configurations (OpenAI primary, OpenRouter fallback)
+- **ExplanationRewrite**: Background rewrite of old explanations with the first explanation model; off by default, read live (settings are documented in `appsettings.json`)
 - **SupportedLanguages**: Array of supported language codes and names
 - **AllowedCorsOrigins**: CORS configuration for frontend integration
 - **AppStore**: Apple App Store Server API credentials for receipt verification (see below)

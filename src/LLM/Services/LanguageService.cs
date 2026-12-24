@@ -177,7 +177,10 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         };
     }
 
-    internal static IReadOnlyList<Agent> SelectExplanationAgents(
+    /// <summary>
+    /// Orders the agents for explanations: the preferred models first, then the rest as declared.
+    /// </summary>
+    public static IReadOnlyList<Agent> SelectExplanationAgents(
         IEnumerable<Agent> agents,
         IEnumerable<string> preferredExplanationModels)
     {
@@ -1185,8 +1188,8 @@ public class LanguageService(IConfigurationService configurationService, ILogger
     }
 
     /// <summary>
-    /// Get markdown explanation using a specific agent (no fallback).
-    /// Used when refreshing explanations to generate from a specific model.
+    /// Get an explanation using a specific agent (no fallback). A provider failure or an unusable
+    /// answer comes back as a result with <see cref="ExplanationResult.IsSuccess"/> false.
     /// </summary>
     public async Task<ExplanationResult> GetMarkdownExplanationResultAsync(
         Agent agent,
@@ -1194,19 +1197,12 @@ public class LanguageService(IConfigurationService configurationService, ILogger
         string learningLanguageInEnglish,
         string explanationLanguageInEnglish)
     {
-        var result = await GetMarkdownExplanationAsync(
+        return await GetMarkdownExplanationAsync(
             wordText,
             explanationLanguageInEnglish,
             learningLanguageInEnglish,
             agent,
             0);
-
-        if (!result.IsSuccess)
-        {
-            throw new Exception($"Failed to generate explanation with {agent.Provider}:{agent.ModelName}: {result.ErrorMessage}");
-        }
-
-        return result;
     }
 
     /// <summary>
@@ -1223,6 +1219,11 @@ public class LanguageService(IConfigurationService configurationService, ILogger
             wordText,
             learningLanguageInEnglish,
             explanationLanguageInEnglish);
+
+        if (!result.IsSuccess)
+        {
+            throw new Exception($"Failed to generate explanation with {agent.Provider}:{agent.ModelName}: {result.ErrorMessage}");
+        }
 
         return result.Markdown ?? string.Empty;
     }

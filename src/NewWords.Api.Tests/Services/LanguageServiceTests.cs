@@ -555,6 +555,34 @@ public class LanguageServiceTests
         result.Should().NotContain("[[target:");
     }
 
+    [Fact]
+    public async Task GetMarkdownExplanationResultAsync_ReturnsTheHttpStatusOfAFailure_WithoutFallback()
+    {
+        using var httpTest = new HttpTest();
+        var agent = CreateAgent("fixture-model");
+        httpTest.RespondWithJson(new { error = new { code = "insufficient_quota" } }, 429);
+        var service = CreateLanguageService(agent, CreateAgent("fallback-model"));
+
+        var result = await service.GetMarkdownExplanationResultAsync(agent, "pain", "English", "Chinese");
+
+        result.IsSuccess.Should().BeFalse();
+        result.HttpStatusCode.Should().Be(429);
+        httpTest.CallLog.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task GetMarkdownExplanationAsync_ThrowsOnFailure()
+    {
+        using var httpTest = new HttpTest();
+        var agent = CreateAgent("fixture-model");
+        httpTest.RespondWith("down", 503);
+        var service = CreateLanguageService(agent);
+
+        var act = () => service.GetMarkdownExplanationAsync(agent, "pain", "English", "Chinese");
+
+        await act.Should().ThrowAsync<Exception>().WithMessage("*FixtureProvider:fixture-model*ServiceUnavailable*");
+    }
+
     private static object CreateUnusableCompletion(string responseKind)
     {
         return responseKind switch
