@@ -33,6 +33,7 @@ public class LanguageService(IConfigurationService configurationService, ILogger
                  - If the input is a phrase, idiom, or comparison like "A vs B", explain the whole phrase or comparison.
                  - Silently correct the input only when it is clearly a typo of a single {{learningLanguageName}} word. Never mention the typo.
                  - If the input is not in {{learningLanguageName}}, the headword is what it is usually called in {{learningLanguageName}}; explain the main differences if there are several options.
+                 - Prefer practical nuance, register and collocation over dictionary wording. No filler, no closing questions.
 
                  Fields:
                  - headword: only the canonical {{learningLanguageName}} word or phrase.

@@ -386,6 +386,7 @@ public class LanguageServiceTests
         prompt.Should().Contain("Write in Chinese (Simplified), except for English words, phrases and example sentences.");
         prompt.Should().Contain("If the input is a phrase, idiom, or comparison like \"A vs B\", explain the whole phrase or comparison.");
         prompt.Should().Contain("Silently correct the input only when it is clearly a typo of a single English word.");
+        prompt.Should().Contain("Prefer practical nuance, register and collocation over dictionary wording. No filler, no closing questions.");
         prompt.Should().Contain("A run is a piece of prose. speak is true only for a run that is entirely English text");
         prompt.Should().Contain("examples: 2 to 4 natural English sentences");
         prompt.Should().Contain("related: 3 to 5 English items");
