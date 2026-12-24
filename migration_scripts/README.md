@@ -183,6 +183,10 @@ It then repairs explanations stored under such a neighbour's row: it creates the
 Words that a learner saved with the other word's explanation stay as they are, because the database
 does not record what was typed. The migration is idempotent and is applied before the service restart.
 
+Changing the collation rebuilds the table and leaves its statistics at 0 rows. The repair then does not
+finish on production-size data, so the script refreshes the statistics with `ANALYZE TABLE` first and
+fixes the join order with `STRAIGHT_JOIN`.
+
 ### 22: Story Progress per Language
 This migration creates `UserStoryProgress`, which replaces `Users.LastStoryGenerationAt` with one value
 per user and learning language. The old column stays, because the previous version still uses it until
