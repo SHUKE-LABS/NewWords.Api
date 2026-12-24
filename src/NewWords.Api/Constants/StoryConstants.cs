@@ -36,5 +36,23 @@ namespace NewWords.Api.Constants
         /// Days to look back for recent vocabulary words.
         /// </summary>
         public const int RecentWordsDays = 7;
+
+        /// <summary>
+        /// Distinct business error code returned when a user exceeds the per-user limit on manual
+        /// story generation. Follows the 4290x series alongside <see cref="VocabularyConstants"/>.
+        /// </summary>
+        public const int GenerationRateLimitExceededErrorCode = 42904;
+
+        /// <summary>
+        /// Default maximum number of manual story generation requests allowed per user within a
+        /// rolling 1-hour window.
+        /// </summary>
+        public const int DefaultGenerationRateLimitPerHour = 10;
+
+        /// <summary>
+        /// Configuration key (Redis/ConfigManager or appsettings) for the per-user hourly limit on
+        /// manual story generation. Tunable without redeploy.
+        /// </summary>
+        public const string GenerationRateLimitConfigKey = "Stories:GenerationRateLimitPerHour";
     }
 }
