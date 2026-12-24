@@ -25,14 +25,6 @@ public class AppStoreTransactionClientTests
     private const string OriginalTransactionId = "orig-test";
     private const string ProductId = "com.example.premium.monthly";
 
-    private const string TestSigningKey = """
-        -----BEGIN PRIVATE KEY-----
-        MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSpP55ELdXswj9JRZ
-        APRwtTfS4CNRqpKIs+28rNHiPAqhRANCAASs8nLES7b+goKslppNVOurf0MonZdw
-        3pb6TxS8Z/5j+UNY1sWK1ChxpuwNS9I3R50cfdQo/lA9PPhw6XIg8ytd
-        -----END PRIVATE KEY-----
-        """;
-
     [Fact]
     public async Task ProductionUnauthorizedWithEmptyBody_FallsBackAndGrantsPremium()
     {
@@ -238,9 +230,15 @@ public class AppStoreTransactionClientTests
             ["AppStore:BundleId"] = BundleId,
             ["AppStore:KeyId"] = "TEST123456",
             ["AppStore:IssuerId"] = "99b16628-15e4-4668-972c-d7934e8838b6",
-            ["AppStore:PrivateKey"] = TestSigningKey
+            ["AppStore:PrivateKey"] = CreateTestSigningKey()
         };
         return new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+    }
+
+    private static string CreateTestSigningKey()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return key.ExportPkcs8PrivateKeyPem();
     }
 
     private static bool IsSandbox(HttpRequestMessage request)
