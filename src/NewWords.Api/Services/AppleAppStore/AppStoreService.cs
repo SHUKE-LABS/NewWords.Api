@@ -8,7 +8,8 @@ namespace NewWords.Api.Services.AppleAppStore
     /// <summary>
     /// Verifies an Apple transaction and grants premium (issue #38). Verification I/O lives behind
     /// <see cref="IAppleTransactionVerifier"/>; this class owns the active-subscription decision
-    /// and the entitlement grant, and is fully unit-tested via mocked verification seams.
+    /// and the entitlement grant. Its decision paths are unit-tested via mocked verification seams;
+    /// the App Store client boundary has separate stub-handler coverage.
     /// </summary>
     public class AppStoreService(
         IAppleTransactionVerifier verifier,

@@ -115,7 +115,7 @@ Clients submit a StoreKit 2 transaction id to `POST /Entitlement/VerifyApple`; t
 - **Redis override keys**: `newwords.api:AppStore:BundleId`, `:KeyId`, `:IssuerId`, `:PrivateKey`, `:Environment` (re-read per verification call, so a change takes effect without restart).
 - **Production channel**: the manually gated `deploy_to_production.yml` workflow keeps the bundle ID `com.shukebeta.newwords` in source and substitutes repository variables `PRODUCTION_APP_STORE_KEY_ID` and `PRODUCTION_APP_STORE_ISSUER_ID`, plus the base64 `.p8` repository secret `PRODUCTION_APP_STORE_PRIVATE_KEY_B64`. Missing values warn and leave placeholders in place; they do not fail startup.
 - **Not validated at boot.** Unlike the LLM keys (`AgentApiKeyValidator`, issue #6), Apple creds are deliberately **not** fail-fast: iOS is not live yet, so a missing/placeholder key must not crash-loop the service. The endpoint returns error `42902` ("not configured") until real creds are set.
-- **Sandbox coverage**: the grant/reject logic and the Production→Sandbox fallback are unit-tested via a mocked verifier seam; a real end-to-end sandbox verification requires live Apple credentials and is a manual step (not run in CI).
+- **Sandbox coverage**: grant/reject logic and the Production→Sandbox fallback are covered by mocked-verifier tests plus stub-handler tests through the real Mimo client; the tests use a deterministic signed fixture, while a real Apple sandbox verification still requires live credentials and remains a manual step (not run in CI).
 - **Follow-ups (out of scope here)**: Google Play verification (#24; entitlement store is already store-agnostic) and App Store Server Notifications V2 webhook (for server-side renewal/refund tracking).
 
 ### Sign in with Apple (issue #65)

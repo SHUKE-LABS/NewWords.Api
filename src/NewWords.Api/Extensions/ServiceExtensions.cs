@@ -41,6 +41,9 @@ public static class ServiceExtensions
         services.AddSingleton<IEntitlementService, EntitlementService>();
         services.AddSingleton<IStorePurchaseBindingRepository, StorePurchaseBindingRepository>();
         services.AddSingleton<IStorePurchaseBindingService, StorePurchaseBindingService>();
+        services.AddTransient<AppStoreUnauthorizedResponseHandler>();
+        services.AddHttpClient(AppStoreTransactionClient.HttpClientName)
+            .AddHttpMessageHandler<AppStoreUnauthorizedResponseHandler>();
         services.AddSingleton<IAppStoreTransactionClient, AppStoreTransactionClient>();
         services.AddSingleton<IAppleTransactionVerifier, AppleTransactionVerifier>();
         services.AddSingleton<IAppStoreService, AppStoreService>();
