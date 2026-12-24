@@ -76,7 +76,7 @@ namespace NewWords.Api.Services
                 normalizeStopwatch.Stop();
                 normalizeMs = Math.Round(normalizeStopwatch.Elapsed.TotalMilliseconds, 1);
 
-                var explanation = await FindLocalExplanationAsync(wordTextTrimmed, learningLanguageCode, explanationLanguageCode, metrics);
+                var explanation = await FindLocalExplanationAsync(userId, wordTextTrimmed, learningLanguageCode, explanationLanguageCode, metrics);
 
                 // Free-word-cap gate (issue #37). Enforced here — after the explanation for this
                 // exact language pair is resolved, before any LLM call — so cost protection holds.
@@ -90,6 +90,7 @@ namespace NewWords.Api.Services
                 if (explanation == null)
                 {
                     explanation = await GenerateAndPersistExplanationAsync(
+                        userId,
                         wordTextTrimmed,
                         learningLanguageCode,
                         explanationLanguageCode,
@@ -174,8 +175,9 @@ namespace NewWords.Api.Services
             var explanationLanguageName = configurationService.GetLanguageName(explanationLanguageCode)!;
             var metrics = new ExplanationPipelineMetrics();
 
-            var explanation = await FindLocalExplanationAsync(normalizedWord, learningLanguageCode, explanationLanguageCode, metrics)
+            var explanation = await FindLocalExplanationAsync(userId, normalizedWord, learningLanguageCode, explanationLanguageCode, metrics)
                 ?? await GenerateAndPersistExplanationAsync(
+                    userId,
                     normalizedWord,
                     learningLanguageCode,
                     explanationLanguageCode,
@@ -196,6 +198,7 @@ namespace NewWords.Api.Services
         }
 
         private async Task<WordExplanation?> FindLocalExplanationAsync(
+            int userId,
             string normalizedWord,
             string learningLanguageCode,
             string explanationLanguageCode,
@@ -212,10 +215,7 @@ namespace NewWords.Api.Services
             }
 
             var localExplanationLookupStopwatch = Stopwatch.StartNew();
-            var explanation = await wordExplanationRepository.GetFirstOrDefaultAsync(we =>
-                we.WordCollectionId == localWord.Id &&
-                we.LearningLanguage == learningLanguageCode &&
-                we.ExplanationLanguage == explanationLanguageCode);
+            var explanation = await FindBestExplanationAsync(userId, localWord.Id, learningLanguageCode, explanationLanguageCode);
             localExplanationLookupStopwatch.Stop();
             metrics.LocalExplanationLookupMs = Math.Round(localExplanationLookupStopwatch.Elapsed.TotalMilliseconds, 1);
 
@@ -228,7 +228,34 @@ namespace NewWords.Api.Services
             return explanation;
         }
 
+        /// <summary>
+        /// A word can have several explanations: prefer the one in the user's own list, then the newest.
+        /// </summary>
+        private async Task<WordExplanation?> FindBestExplanationAsync(
+            int userId,
+            long wordCollectionId,
+            string learningLanguageCode,
+            string explanationLanguageCode)
+        {
+            var userWords = await userWordRepository.GetListAsync(uw =>
+                uw.UserId == userId && uw.WordCollectionId == wordCollectionId);
+            var ownExplanationIds = userWords.Select(uw => uw.WordExplanationId).ToArray();
+
+            var ownExplanation = ownExplanationIds.Length == 0
+                ? null
+                : await wordExplanationRepository.GetFirstOrDefaultAsync(we =>
+                    ownExplanationIds.Contains(we.Id) &&
+                    we.LearningLanguage == learningLanguageCode &&
+                    we.ExplanationLanguage == explanationLanguageCode);
+
+            return ownExplanation ?? await wordExplanationRepository.GetFirstOrDefaultAsync(we =>
+                we.WordCollectionId == wordCollectionId &&
+                we.LearningLanguage == learningLanguageCode &&
+                we.ExplanationLanguage == explanationLanguageCode, "Id DESC");
+        }
+
         private async Task<WordExplanation> GenerateAndPersistExplanationAsync(
+            int userId,
             string normalizedWord,
             string learningLanguageCode,
             string explanationLanguageCode,
@@ -283,7 +310,7 @@ namespace NewWords.Api.Services
                 await TransactionHelper.ExecuteInTransactionAsync(db, async () =>
                 {
                     var wordCollectionId = await _HandleWordCollection(normalizedWord, canonicalWord);
-                    explanation = await _HandleExplanation(canonicalWord, learningLanguageCode, explanationLanguageCode, wordCollectionId, aiResult);
+                    explanation = await _HandleExplanation(userId, canonicalWord, learningLanguageCode, explanationLanguageCode, wordCollectionId, aiResult);
                 }, logger);
                 transactionStopwatch.Stop();
                 metrics.TransactionMs = Math.Round(transactionStopwatch.Elapsed.TotalMilliseconds, 1);
@@ -624,13 +651,10 @@ namespace NewWords.Api.Services
         }
 
 
-        private async Task<WordExplanation> _HandleExplanation(string wordText, string learningLanguageCode, string explanationLanguageCode,
+        private async Task<WordExplanation> _HandleExplanation(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode,
             long wordCollectionId, ExplanationResult aiResult)
         {
-            var explanation = await wordExplanationRepository.GetFirstOrDefaultAsync(we =>
-                we.WordCollectionId == wordCollectionId &&
-                we.LearningLanguage == learningLanguageCode &&
-                we.ExplanationLanguage == explanationLanguageCode);
+            var explanation = await FindBestExplanationAsync(userId, wordCollectionId, learningLanguageCode, explanationLanguageCode);
 
             if (explanation is not null)
             {

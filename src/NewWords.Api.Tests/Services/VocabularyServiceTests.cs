@@ -49,6 +49,11 @@ namespace NewWords.Api.Tests.Services
             _entitlementServiceMock.Setup(e => e.FreeWordCap).Returns(EntitlementConstants.DefaultFreeWordCap);
             _entitlementServiceMock.Setup(e => e.IsPremiumAsync(It.IsAny<int>())).ReturnsAsync(false);
 
+            // Default posture: the user owns no explanation of the word.
+            _userWordRepoMock.Setup(r => r.GetListAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync([]);
+
             // Default lookup rate-limiter posture: allow lookups.
             _lookupRateLimiterMock.Setup(r => r.TryAcquire(It.IsAny<int>())).Returns(true);
         }
@@ -1208,6 +1213,38 @@ namespace NewWords.Api.Tests.Services
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
             _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Never);
             _userWordRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserWord>()), Times.Never);
+        }
+
+        [Theory]
+        [InlineData(true, 100)]
+        [InlineData(false, 101)]
+        public async Task LookupWordAsync_SeveralExplanations_PrefersOwnThenNewest(bool ownsOldest, long expectedId)
+        {
+            SetupLanguageNames();
+            var explanations = new List<WordExplanation>
+            {
+                new() { Id = 100, WordCollectionId = 5, WordText = "apple", LearningLanguage = "en", ExplanationLanguage = "zh", MarkdownExplanation = "old" },
+                new() { Id = 101, WordCollectionId = 5, WordText = "apple", LearningLanguage = "en", ExplanationLanguage = "zh", MarkdownExplanation = "new" },
+                new() { Id = 102, WordCollectionId = 5, WordText = "apple", LearningLanguage = "en", ExplanationLanguage = "es", MarkdownExplanation = "other language" },
+            };
+            _wordCollectionRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordCollection, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync(new WordCollection { Id = 5, WordText = "apple" });
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), It.IsAny<string?>()))
+                .ReturnsAsync((Expression<Func<WordExplanation, bool>> expr, string? orderBy) =>
+                    (orderBy == "Id DESC" ? explanations.OrderByDescending(e => e.Id) : explanations.OrderBy(e => e.Id))
+                    .FirstOrDefault(expr.Compile()));
+            if (ownsOldest)
+            {
+                _userWordRepoMock.Setup(r => r.GetListAsync(
+                        It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
+                    .ReturnsAsync([new UserWord { UserId = 1, WordCollectionId = 5, WordExplanationId = 100 }]);
+            }
+
+            var result = await CreateService().LookupWordAsync(1, "apple", "en", "zh");
+
+            result.Explanation.Id.Should().Be(expectedId);
         }
 
         [Fact]
