@@ -14,6 +14,7 @@ namespace NewWords.Api.Controllers
     [Authorize]
     public class VocabularyController(
         IVocabularyService vocabularyService,
+        IReviewService reviewService,
         IQueryHistoryService queryHistoryService,
         ICurrentUser currentUser,
         ILogger<VocabularyController> logger)
@@ -82,7 +83,8 @@ namespace NewWords.Api.Controllers
                     userId,
                     addWordRequest.WordText,
                     addWordRequest.LearningLanguage,
-                    addWordRequest.ExplanationLanguage
+                    addWordRequest.ExplanationLanguage,
+                    addWordRequest.LocalTimezone
                 );
                 
                 stopwatch.Stop();
@@ -171,6 +173,41 @@ namespace NewWords.Api.Controllers
 
             var memories = await vocabularyService.MemoriesOnAsync(userId, localTimezone, yyyyMMdd);
             return new SuccessfulResult<List<WordExplanation>>(memories.ToList());
+        }
+
+        /// <summary>
+        /// Retrieves today's review queue, longest overdue first, within the daily cap.
+        /// </summary>
+        /// <param name="localTimezone">The user's local timezone (e.g., "America/New_York").</param>
+        [HttpGet("/Vocabulary/Review/Due")]
+        public async Task<ApiResult<DueReviewResponse>> DueReviews(string? localTimezone)
+        {
+            var userId = currentUser.Id;
+            if (userId == 0)
+            {
+                throw new BusinessException("User not authenticated or ID not found.");
+            }
+
+            return new SuccessfulResult<DueReviewResponse>(await reviewService.GetDueAsync(userId, localTimezone));
+        }
+
+        /// <summary>
+        /// Grades a word "again" or "got_it" and returns its review state. A second grade on the same
+        /// user-local day changes nothing. The daily cap limits the queue only: a word that is not due,
+        /// or is beyond the cap, can still be graded.
+        /// </summary>
+        [HttpPost("/Vocabulary/Review/Grade")]
+        public async Task<ApiResult<WordReviewState>> GradeReview(GradeReviewRequest request)
+        {
+            var userId = currentUser.Id;
+            if (userId == 0)
+            {
+                throw new BusinessException("User not authenticated or ID not found.");
+            }
+
+            var state = await reviewService.GradeAsync(
+                userId, request.WordExplanationId, request.Grade, request.LocalTimezone);
+            return new SuccessfulResult<WordReviewState>(state);
         }
 
         /// <summary>

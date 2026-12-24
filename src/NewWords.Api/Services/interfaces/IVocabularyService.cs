@@ -7,7 +7,7 @@ namespace NewWords.Api.Services.interfaces
     public interface IVocabularyService
     {
         Task<PageData<WordExplanation>> GetUserWordsAsync(int userId, int pageSize, int pageNumber);
-        Task<WordExplanation> AddUserWordAsync(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode);
+        Task<WordExplanation> AddUserWordAsync(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode, string? localTimezone = null);
         Task<LookupWordResponse> LookupWordAsync(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode);
         Task DelUserWordAsync(int userId, long wordExplanationId);
         Task<WordExplanation> RefreshUserWordExplanationAsync(int userId, long wordExplanationId);

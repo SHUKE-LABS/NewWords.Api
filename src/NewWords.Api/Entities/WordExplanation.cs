@@ -94,6 +94,31 @@ namespace NewWords.Api.Entities
         public long UpdatedAt { get; set; }
 
         /// <summary>
+        /// The caller's <see cref="UserWord.ReviewLevel"/> (not a database column). This and the
+        /// other review fields are null where the response is not tied to a word in the user's list.
+        /// </summary>
+        [SugarColumn(IsIgnore = true)]
+        public int? ReviewLevel { get; set; }
+
+        /// <summary>
+        /// The caller's <see cref="UserWord.SeenCount"/> (not a database column).
+        /// </summary>
+        [SugarColumn(IsIgnore = true)]
+        public int? SeenCount { get; set; }
+
+        /// <summary>
+        /// The caller's <see cref="UserWord.NextDueDate"/>, yyyyMMdd (not a database column).
+        /// </summary>
+        [SugarColumn(IsIgnore = true)]
+        public int? NextDueDate { get; set; }
+
+        /// <summary>
+        /// The caller's <see cref="UserWord.LastGradedDate"/>, yyyyMMdd (not a database column).
+        /// </summary>
+        [SugarColumn(IsIgnore = true)]
+        public int? LastGradedDate { get; set; }
+
+        /// <summary>
         /// Identifier of the LLM model used for generation (e.g., "openrouter:meta-llama/llama-4-scout:free"). Nullable.
         /// </summary>
         [SugarColumn(IsNullable = true, Length = 100)]

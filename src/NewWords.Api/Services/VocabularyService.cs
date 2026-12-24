@@ -27,7 +27,8 @@ namespace NewWords.Api.Services
         IRepositoryBase<WordLookupForm> wordLookupFormRepository,
         IUserWordRepository userWordRepository,
         IEntitlementService entitlementService,
-        IWordLookupRateLimiter lookupRateLimiter)
+        IWordLookupRateLimiter lookupRateLimiter,
+        TimeProvider timeProvider)
         : IVocabularyService
     {
         // Handles WordExplanation entities
@@ -43,6 +44,10 @@ namespace NewWords.Api.Services
                 {
                     CreatedAt = uw.CreatedAt,
                     UpdatedAt = uw.UpdatedAt,
+                    ReviewLevel = uw.ReviewLevel,
+                    SeenCount = uw.SeenCount,
+                    NextDueDate = uw.NextDueDate,
+                    LastGradedDate = uw.LastGradedDate,
                 }, true)
                 .ToPageListAsync(pageNumber, pageSize, totalCount);
 
@@ -60,8 +65,10 @@ namespace NewWords.Api.Services
             };
         }
 
-        public async Task<WordExplanation> AddUserWordAsync(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode)
+        public async Task<WordExplanation> AddUserWordAsync(int userId, string wordText, string learningLanguageCode, string explanationLanguageCode, string? localTimezone = null)
         {
+            // Reject a bad timezone before any paid work. Clients that send none get UTC dates.
+            var timeZone = string.IsNullOrWhiteSpace(localTimezone) ? TimeZoneInfo.Utc : _GetTimeZone(localTimezone);
             var overallStopwatch = Stopwatch.StartNew();
             var normalizeMs = 0d;
             var userWordMs = 0d;
@@ -102,12 +109,16 @@ namespace NewWords.Api.Services
                 }
 
                 var userWordStopwatch = Stopwatch.StartNew();
-                var userWord = await _HandleUserWord(userId, explanation);
+                var userWord = await _HandleUserWord(userId, explanation, timeZone);
                 userWordStopwatch.Stop();
                 userWordMs = Math.Round(userWordStopwatch.Elapsed.TotalMilliseconds, 1);
 
                 explanation.CreatedAt = userWord.CreatedAt;
                 explanation.UpdatedAt = userWord.UpdatedAt;
+                explanation.ReviewLevel = userWord.ReviewLevel;
+                explanation.SeenCount = userWord.SeenCount;
+                explanation.NextDueDate = userWord.NextDueDate;
+                explanation.LastGradedDate = userWord.LastGradedDate;
                 MaterializeSpeechRanges(explanation);
 
                 overallStopwatch.Stop();
@@ -569,6 +580,10 @@ namespace NewWords.Api.Services
                     .Select((we, uw) => new WordExplanation()
                     {
                         CreatedAt = uw.CreatedAt,
+                        ReviewLevel = uw.ReviewLevel,
+                        SeenCount = uw.SeenCount,
+                        NextDueDate = uw.NextDueDate,
+                        LastGradedDate = uw.LastGradedDate,
                     }, true)
                     .FirstAsync();
 
@@ -606,6 +621,10 @@ namespace NewWords.Api.Services
                 .Select((we, uw) => new WordExplanation()
                 {
                     CreatedAt = uw.CreatedAt,
+                    ReviewLevel = uw.ReviewLevel,
+                    SeenCount = uw.SeenCount,
+                    NextDueDate = uw.NextDueDate,
+                    LastGradedDate = uw.LastGradedDate,
                 }, true)
                 .ToListAsync();
 
@@ -652,7 +671,7 @@ namespace NewWords.Api.Services
             }
         }
 
-        private async Task<UserWord> _HandleUserWord(int userId, WordExplanation explanationToReturn)
+        private async Task<UserWord> _HandleUserWord(int userId, WordExplanation explanationToReturn, TimeZoneInfo timeZone)
         {
             var userWord = await userWordRepository.GetFirstOrDefaultAsync(uw =>
                 uw.UserId == userId && uw.WordExplanationId == explanationToReturn.Id);
@@ -667,7 +686,8 @@ namespace NewWords.Api.Services
                     WordExplanationId = explanationToReturn.Id,
                     Status = 0,
                     CreatedAt = currentTime,
-                    UpdatedAt = currentTime
+                    UpdatedAt = currentTime,
+                    NextDueDate = ReviewSchedule.ToDateNumber(ReviewSchedule.Today(timeProvider, timeZone).AddDays(1))
                 };
                 await userWordRepository.InsertAsync(newUserWord);
                 return newUserWord;
@@ -675,7 +695,7 @@ namespace NewWords.Api.Services
 
             // Word exists - update UpdatedAt to move it to front of timeline
             userWord.UpdatedAt = currentTime;
-            await userWordRepository.UpdateAsync(userWord);
+            await userWordRepository.TouchAsync(userWord.Id, currentTime);
 
             return userWord;
         }
@@ -742,7 +762,7 @@ namespace NewWords.Api.Services
             };
         }
 
-        private static void MaterializeSpeechRanges(WordExplanation explanation)
+        internal static void MaterializeSpeechRanges(WordExplanation explanation)
         {
             if (explanation.AnnotatedMarkdownExplanation == null)
             {
@@ -917,7 +937,7 @@ namespace NewWords.Api.Services
             }
         }
 
-        private static TimeZoneInfo _GetTimeZone(string? localTimezone)
+        internal static TimeZoneInfo _GetTimeZone(string? localTimezone)
         {
             if (string.IsNullOrWhiteSpace(localTimezone))
             {
@@ -1090,10 +1110,8 @@ namespace NewWords.Api.Services
                 throw new BusinessException("User word not found");
             }
 
-            userWord.WordExplanationId = newExplanationId;
-            userWord.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-            await userWordRepository.UpdateAsync(userWord);
+            await userWordRepository.SwitchExplanationAsync(
+                userWord.Id, newExplanationId, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
             logger.LogInformation($"Switched default explanation for user {userId}, word collection {wordCollectionId} to explanation {newExplanationId}");
         }

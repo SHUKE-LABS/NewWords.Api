@@ -25,6 +25,7 @@ This is a .NET 8 Web API solution with a clean architecture pattern:
 
 ### Core Services
 - **VocabularyService**: Manages user words, explanations, and vocabulary operations
+- **ReviewService**: Review loop on `UserWords`: a fixed 6-level ladder, a due queue capped at 20 a day (`GET /Vocabulary/Review/Due`) and one `again`/`got_it` grade per word per user-local day (`POST /Vocabulary/Review/Grade`)
 - **LanguageService**: Handles AI-powered word explanations and language detection using configurable agents
 - **AuthService**: JWT authentication and user management
 - **ConfigurationService**: Manages LLM agent configurations and provider settings

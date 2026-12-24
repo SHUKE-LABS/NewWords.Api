@@ -53,6 +53,29 @@ namespace NewWords.Api.Entities
         [SugarColumn(IsNullable = false)]
         public long UpdatedAt { get; set; } = 0;
 
+        /// <summary>
+        /// Step on the review ladder, 0 (new) to 5. Changed only by grading.
+        /// </summary>
+        [SugarColumn(IsNullable = false)]
+        public int ReviewLevel { get; set; }
+
+        /// <summary>
+        /// Number of grades given, not page views.
+        /// </summary>
+        [SugarColumn(IsNullable = false)]
+        public int SeenCount { get; set; }
+
+        /// <summary>
+        /// User-local calendar date (yyyyMMdd) from which the word is due for review.
+        /// </summary>
+        [SugarColumn(IsNullable = false)]
+        public int NextDueDate { get; set; }
+
+        /// <summary>
+        /// User-local calendar date (yyyyMMdd) of the last grade. Null until first graded.
+        /// </summary>
+        [SugarColumn(IsNullable = true)]
+        public int? LastGradedDate { get; set; }
 
         // --- Navigation Properties (Optional but recommended for ORM convenience) ---
 

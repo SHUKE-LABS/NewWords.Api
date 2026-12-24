@@ -26,7 +26,7 @@ namespace NewWords.Api.Tests.Services
             var entitlementMock = new Mock<NewWords.Api.Services.interfaces.IEntitlementService>().Object;
             var rateLimiterMock = new Mock<NewWords.Api.Services.interfaces.IWordLookupRateLimiter>().Object;
 
-            return new VocabularyService(dbMock, languageServiceMock, configMock, loggerMock, wcRepo, weRepo, lookupFormRepo, uwRepo, entitlementMock, rateLimiterMock);
+            return new VocabularyService(dbMock, languageServiceMock, configMock, loggerMock, wcRepo, weRepo, lookupFormRepo, uwRepo, entitlementMock, rateLimiterMock, TimeProvider.System);
         }
 
         [Theory]
