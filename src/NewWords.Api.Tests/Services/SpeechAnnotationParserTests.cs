@@ -45,8 +45,93 @@ public class SpeechAnnotationParserTests
     }
 
     [Theory]
-    [InlineData("Text [[target:word]] and [[target:broken", "Text word and broken")]
-    [InlineData("Text [[target:[[target:word]]]]", "Text word")]
+    [InlineData("[[target=a b]]", "a b")]
+    [InlineData("[[target a b]]", "a b")]
+    [InlineData("[[target：a b]]", "a b")]
+    [InlineData("[[target“a b”]]", "“a b”")]
+    [InlineData("[[targetLa casa]]", "La casa")]
+    [InlineData("[[a b]]", "a b")]
+    public void Normalize_RecognizesMarkerVariantsAndCanonicalizesPersistedSource(
+        string input,
+        string expected)
+    {
+        var result = SpeechAnnotationParser.Normalize(input);
+
+        result.IsRecoverable.Should().BeTrue();
+        result.CleanMarkdown.Should().Be(expected);
+        result.SpeechRanges.Select(range => (range.Start, range.End))
+            .Should()
+            .Equal((0, expected.Length));
+        result.PersistedSource.Should().Be($"[[target:{expected}]]");
+
+        var normalizedPersistedSource = SpeechAnnotationParser.Normalize(result.PersistedSource);
+        normalizedPersistedSource.CleanMarkdown.Should().Be(result.CleanMarkdown);
+        normalizedPersistedSource.SpeechRanges.Select(range => (range.Start, range.End))
+            .Should()
+            .Equal(result.SpeechRanges.Select(range => (range.Start, range.End)));
+        normalizedPersistedSource.PersistedSource.Should().Be(result.PersistedSource);
+    }
+
+    [Fact]
+    public void Normalize_PreservesTargetWordInsideMarkerContent()
+    {
+        var result = SpeechAnnotationParser.Normalize("[[target:target audience]]");
+
+        result.CleanMarkdown.Should().Be("target audience");
+        result.SpeechRanges.Select(range => (range.Start, range.End))
+            .Should()
+            .Equal((0, "target audience".Length));
+        result.PersistedSource.Should().Be("[[target:target audience]]");
+    }
+
+    [Theory]
+    [InlineData(
+        "[[target:broken [[target:first]] and [[target:second]]",
+        "broken first and second")]
+    [InlineData(
+        "[[target:first]] and [[target:broken [[target:second]]",
+        "first and broken second")]
+    [InlineData(
+        "[[target:first]] and [[target:second]] [[target:broken",
+        "first and second broken")]
+    public void Normalize_PreservesValidRangesAroundUnclosedMarkers(string input, string expected)
+    {
+        var result = SpeechAnnotationParser.Normalize(input);
+
+        result.IsRecoverable.Should().BeTrue();
+        result.CleanMarkdown.Should().Be(expected);
+        result.SpeechRanges
+            .Select(range => result.CleanMarkdown[range.Start..range.End])
+            .Should()
+            .Equal("first", "second");
+        result.CleanMarkdown.Should().NotContain("[[");
+        result.CleanMarkdown.Should().NotContain("]]", "clean text should not contain closing marker syntax");
+
+        var normalizedPersistedSource = SpeechAnnotationParser.Normalize(result.PersistedSource);
+        normalizedPersistedSource.CleanMarkdown.Should().Be(result.CleanMarkdown);
+        normalizedPersistedSource.SpeechRanges
+            .Select(range => (range.Start, range.End))
+            .Should()
+            .Equal(result.SpeechRanges.Select(range => (range.Start, range.End)));
+    }
+
+    [Fact]
+    public void Normalize_PreservesInnerRangeWhenOuterMarkerIsNested()
+    {
+        var result = SpeechAnnotationParser.Normalize("Text [[target:[[target:word]]]]");
+
+        result.CleanMarkdown.Should().Be("Text word");
+        result.SpeechRanges.Select(range => (range.Start, range.End))
+            .Should()
+            .Equal((5, 9));
+        result.CleanMarkdown.Should().NotContain("[[");
+        result.CleanMarkdown.Should().NotContain("]]", "clean text should not contain closing marker syntax");
+        result.PersistedSource.Should().Be("Text [[target:word]]");
+    }
+
+    [Theory]
+    [InlineData("Text [[target:broken", "Text broken")]
+    [InlineData("Text [[target=broken", "Text broken")]
     [InlineData("Text ]] remains", "Text  remains")]
     public void Normalize_RecoversMalformedAnnotationsWithoutMarkers(string input, string expected)
     {
