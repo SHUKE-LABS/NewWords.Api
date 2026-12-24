@@ -1078,10 +1078,61 @@ namespace NewWords.Api.Tests.Services
             var act = () => service.RefreshUserWordExplanationAsync(userId, 100);
 
             // Assert
-            await act.Should().ThrowAsync<InvalidOperationException>()
-                .WithMessage("All available models have been used for this word");
+            var ex = await act.Should().ThrowAsync<BusinessException>()
+                .WithMessage("Every available model has already explained this word.");
+            ex.Which.ErrorCode.Should().Be(40901);
             _languageServiceMock.Verify(l => l.GetMarkdownExplanationResultAsync(
                 It.IsAny<Agent>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+            _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task RefreshUserWordExplanationAsync_ThrowsRetryableError_WhenTheUnusedModelFails()
+        {
+            // Arrange
+            const int userId = 42;
+            var current = new WordExplanation
+            {
+                Id = 100, WordCollectionId = 5, WordText = "apple",
+                LearningLanguage = "en", ExplanationLanguage = "zh",
+                ProviderModelName = "prov:model-a",
+            };
+            _wordExplanationRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), null))
+                .ReturnsAsync(current);
+            _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
+                    It.IsAny<Expression<Func<UserWord, bool>>>(), null))
+                .ReturnsAsync(new UserWord { UserId = userId, WordCollectionId = 5, WordExplanationId = 100 });
+            _wordExplanationRepoMock.Setup(r => r.GetListAsync(
+                    It.IsAny<Expression<Func<WordExplanation, bool>>>(), null, true))
+                .ReturnsAsync(new List<WordExplanation> { current });
+            _configServiceMock.Setup(c => c.Agents).Returns(new List<Agent>
+            {
+                new() { Provider = "prov", ModelName = "model-a" },
+                new() { Provider = "prov", ModelName = "model-b" },
+            });
+            _configServiceMock.Setup(c => c.GetLanguageName("en")).Returns("English");
+            _configServiceMock.Setup(c => c.GetLanguageName("zh")).Returns("Chinese");
+            _languageServiceMock.Setup(l => l.GetMarkdownExplanationResultAsync(
+                    It.IsAny<Agent>(), "apple", "English", "Chinese"))
+                .ReturnsAsync(new ExplanationResult
+                {
+                    IsSuccess = false,
+                    ErrorMessage = "HTTP 401 from https://provider.internal/v1",
+                });
+
+            var service = CreateService();
+
+            // Act
+            var act = () => service.RefreshUserWordExplanationAsync(userId, 100);
+
+            // Assert: the exact message also proves that no provider detail reaches the client.
+            var ex = await act.Should().ThrowAsync<BusinessException>()
+                .WithMessage("Could not write a new explanation right now. Please try again.");
+            ex.Which.ErrorCode.Should().NotBe(VocabularyConstants.ExplanationModelsExhaustedErrorCode);
+            _languageServiceMock.Verify(l => l.GetMarkdownExplanationResultAsync(
+                It.Is<Agent>(a => a.ModelName == "model-b"), "apple", "English", "Chinese"), Times.Once);
+            _languageServiceMock.VerifyNoOtherCalls();
             _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Never);
         }
 

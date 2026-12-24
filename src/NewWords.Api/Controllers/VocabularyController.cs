@@ -121,10 +121,12 @@ namespace NewWords.Api.Controllers
         }
 
         /// <summary>
-        /// Refreshes the explanation for a word using the current first agent if different from the original provider.
+        /// Adds a new explanation for a word, written by the first configured model that has not explained it yet
+        /// and succeeds. Fails with <see cref="Constants.VocabularyConstants.ExplanationModelsExhaustedErrorCode"/> when
+        /// every model has already explained the word.
         /// </summary>
         /// <param name="wordExplanationId">The ID of the word explanation to refresh.</param>
-        /// <returns>The refreshed word explanation.</returns>
+        /// <returns>The new word explanation.</returns>
         [HttpPut("{wordExplanationId}")]
         public async Task<ApiResult<WordExplanation>> RefreshExplanation(long wordExplanationId)
         {

@@ -192,7 +192,7 @@ Key entities:
 
 Controllers follow RESTful patterns:
 - **AuthController**: Login, registration, token management
-- **VocabularyController**: Word management and explanations
+- **VocabularyController**: Word management and explanations; `RefreshExplanation` returns error `40901` when every configured model has already explained the word
 - **UserController**: User profile management
 - **SettingsController**: User preferences
 - **StoriesController**: Story lists, favorites, and manual story generation

@@ -1,7 +1,7 @@
 namespace NewWords.Api.Constants
 {
     /// <summary>
-    /// Constants for vocabulary tap-to-explain lookup (issue #63).
+    /// Constants for vocabulary lookup (issue #63) and explanation refresh (issue #122).
     /// </summary>
     public static class VocabularyConstants
     {
@@ -21,5 +21,11 @@ namespace NewWords.Api.Constants
         /// lookup rate limit. Tunable without redeploy.
         /// </summary>
         public const string LookupRateLimitConfigKey = "Vocabulary:LookupRateLimitPerHour";
+
+        /// <summary>
+        /// Business error code returned when a word already has an explanation from every configured
+        /// model, so a refresh has nothing left to try. The app depends on this value.
+        /// </summary>
+        public const int ExplanationModelsExhaustedErrorCode = 40901;
     }
 }
