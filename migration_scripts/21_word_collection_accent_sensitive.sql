@@ -32,6 +32,10 @@ PREPARE stmt FROM @modify_sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
+-- The rebuild leaves the statistics of WordCollection at 0 rows, and step 4 then does not finish on
+-- production-size data (issue #137).
+ANALYZE TABLE WordCollection, WordExplanations, UserWords;
+
 -- Step 3: add a row for each explained word that shares its row with a word differing by accent.
 -- WordExplanations.WordText still ignores accents, so every comparison names its collation.
 INSERT INTO WordCollection (WordText, QueryCount, CreatedAt, UpdatedAt)
@@ -45,9 +49,10 @@ WHERE LOWER(we.WordText) COLLATE utf8mb4_0900_ai_ci = LOWER(wc.WordText) COLLATE
 
 -- Step 4: move those explanations and the UserWords rows that use them. One statement, so an
 -- interrupted run cannot move an explanation without its UserWords rows.
+-- STRAIGHT_JOIN keeps this join order, so that MySQL never joins WordCollection with itself first.
 UPDATE WordExplanations AS we
-INNER JOIN WordCollection AS wc ON wc.Id = we.WordCollectionId
-INNER JOIN WordCollection AS target ON target.WordText = LOWER(we.WordText) COLLATE utf8mb4_0900_as_cs
+STRAIGHT_JOIN WordCollection AS wc ON wc.Id = we.WordCollectionId
+STRAIGHT_JOIN WordCollection AS target ON target.WordText = LOWER(we.WordText) COLLATE utf8mb4_0900_as_cs
 LEFT JOIN UserWords AS uw ON uw.WordExplanationId = we.Id
 SET we.WordCollectionId = target.Id,
     uw.WordCollectionId = target.Id
