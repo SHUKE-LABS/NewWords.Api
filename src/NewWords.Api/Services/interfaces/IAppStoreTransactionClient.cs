@@ -5,8 +5,9 @@ namespace NewWords.Api.Services.interfaces
     /// <summary>
     /// Thin boundary over the App Store Server API + JWS verification for a single environment.
     /// Kept behind an interface so the Production→Sandbox fallback in
-    /// <see cref="IAppleTransactionVerifier"/> is unit-testable; the concrete implementation
-    /// (network + Apple crypto) is covered by a manual sandbox run, not CI.
+    /// <see cref="IAppleTransactionVerifier"/> is unit-testable; the concrete implementation's
+    /// network/error boundary is covered by a stub HTTP handler, while the live Apple crypto/sandbox
+    /// path remains a manual run.
     /// </summary>
     public interface IAppStoreTransactionClient
     {

@@ -1,5 +1,8 @@
+using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Http;
 using Mimo.AppStoreServerLibrary;
 using Mimo.AppStoreServerLibrary.Exceptions;
 using Mimo.AppStoreServerLibrary.Models;
@@ -13,12 +16,15 @@ namespace NewWords.Api.Services.AppleAppStore
     /// <summary>
     /// Concrete App Store Server API boundary using <c>Mimo.AppStoreServerLibrary</c>: fetches the
     /// authoritative signed transaction for one environment and validates its JWS against Apple's
-    /// certificate chain. This is the network + Apple-crypto layer, verified by a manual sandbox
-    /// run rather than CI (no Apple credentials in the pipeline). The library brings its own
-    /// <c>HttpClient</c>, so no HTTP-client convention is introduced in this project.
+    /// certificate chain. This is the network + Apple-crypto layer; the HTTP client is supplied by
+    /// the named App Store client so malformed 401 bodies can be normalized before the library
+    /// parses them. The Apple certificate and online-check defaults are production-only; tests can
+    /// inject a deterministic trust root and disable online checks.
     /// </summary>
-    public class AppStoreTransactionClient(IConfiguration configuration) : IAppStoreTransactionClient
+    public class AppStoreTransactionClient : IAppStoreTransactionClient
     {
+        public const string HttpClientName = "AppleAppStore";
+
         // Apple's TransactionIdNotFoundError; also surfaces as HTTP 404. Looking up a sandbox
         // transaction in Production returns this, which is what drives the environment fallback.
         private const int TransactionIdNotFoundErrorCode = 4040010;
@@ -27,6 +33,23 @@ namespace NewWords.Api.Services.AppleAppStore
         // Certificates/ and copied to the output directory; loaded once.
         private static readonly Lazy<byte[]> AppleRootCertificate = new(() =>
             File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Certificates", "AppleRootCA-G3.cer")));
+
+        private readonly IConfiguration configuration;
+        private readonly IHttpClientFactory httpClientFactory;
+        private readonly byte[]? appleRootCertificateOverride;
+        private readonly bool enableOnlineChecks;
+
+        public AppStoreTransactionClient(
+            IConfiguration configuration,
+            IHttpClientFactory httpClientFactory,
+            byte[]? appleRootCertificateOverride = null,
+            bool enableOnlineChecks = true)
+        {
+            this.configuration = configuration;
+            this.httpClientFactory = httpClientFactory;
+            this.appleRootCertificateOverride = appleRootCertificateOverride;
+            this.enableOnlineChecks = enableOnlineChecks;
+        }
 
         public async Task<AppleVerifiedTransaction> GetVerifiedTransactionAsync(AppleEnv env, string transactionId)
         {
@@ -40,7 +63,8 @@ namespace NewWords.Api.Services.AppleAppStore
                 config.KeyId,
                 config.IssuerId,
                 config.BundleId,
-                environment);
+                environment,
+                httpClientFactory.CreateClient(HttpClientName));
 
             TransactionInfoResponse? response;
             try
@@ -48,7 +72,7 @@ namespace NewWords.Api.Services.AppleAppStore
                 response = await apiClient.GetTransactionInfo(transactionId);
             }
             catch (ApiException ex) when (env == AppleEnv.Production
-                                          && ex.HttpStatusCode == System.Net.HttpStatusCode.Unauthorized)
+                                          && ex.HttpStatusCode == HttpStatusCode.Unauthorized)
             {
                 throw new AppleProductionUnauthorizedException(
                     $"App Store Server API returned HTTP 401 for transaction {transactionId}.", ex);
@@ -64,6 +88,16 @@ namespace NewWords.Api.Services.AppleAppStore
                 throw new AppleReceiptVerificationException(
                     $"App Store Server API error verifying transaction {transactionId}.", ex);
             }
+            catch (JsonException ex)
+            {
+                throw new AppleReceiptVerificationException(
+                    $"App Store Server API returned an invalid response for transaction {transactionId}.", ex);
+            }
+            catch (OperationCanceledException ex)
+            {
+                throw new AppleReceiptVerificationException(
+                    $"App Store Server API timed out verifying transaction {transactionId}.", ex);
+            }
 
             var signedTransaction = response?.SignedTransactionInfo;
             if (string.IsNullOrEmpty(signedTransaction))
@@ -73,8 +107,8 @@ namespace NewWords.Api.Services.AppleAppStore
             }
 
             var verifier = new SignedDataVerifier(
-                [AppleRootCertificate.Value],
-                enableOnlineChecks: true,
+                [appleRootCertificateOverride ?? AppleRootCertificate.Value],
+                enableOnlineChecks,
                 environment,
                 config.BundleId);
 
