@@ -30,6 +30,11 @@ namespace NewWords.Api.Services.interfaces
         /// Insert or extend the user's entitlement row after a purchase is validated. An older
         /// receipt never shortens an existing expiry or replaces the row's metadata.
         /// </summary>
-        Task UpsertAsync(int userId, long? premiumExpiresAt, string? store, string? originalTransactionId);
+        Task UpsertAsync(
+            int userId,
+            long? premiumExpiresAt,
+            string? store,
+            string? originalTransactionId,
+            string? productId);
     }
 }

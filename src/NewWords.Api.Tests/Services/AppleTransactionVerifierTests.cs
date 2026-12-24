@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
+using NewWords.Api.Constants;
 using NewWords.Api.Services.AppleAppStore;
 using NewWords.Api.Services.interfaces;
 using Xunit;
@@ -18,9 +19,9 @@ namespace NewWords.Api.Tests.Services
         private const string TransactionId = "txn-abc";
 
         private static readonly AppleVerifiedTransaction ProdResult =
-            new("orig-prod", "premium.monthly", 111, 0);
+            new("orig-prod", EntitlementConstants.AppleMonthlyProductId, 111, 0);
         private static readonly AppleVerifiedTransaction SandboxResult =
-            new("orig-sandbox", "premium.monthly", 222, 0);
+            new("orig-sandbox", EntitlementConstants.AppleMonthlyProductId, 222, 0);
 
         private static IConfiguration Config(string? environment)
         {

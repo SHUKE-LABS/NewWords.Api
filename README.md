@@ -44,10 +44,12 @@ non-null and still in the future; otherwise they are **free**.
 - **Policy revisit:** reopen the grandfathering question if a future bulk import reintroduces
   pre-cap accounts.
 - **Status endpoint:** `GET /Entitlement/Status` (authenticated) returns
-  `{ plan, premiumExpiresAt, savedWordCount, wordCap }` so the client can render the plan and an
-  `X/cap` indicator.
+  `{ plan, premiumPeriod, premiumExpiresAt, savedWordCount, wordCap }`. `premiumPeriod` is
+  `monthly` or `yearly` for a known active Apple subscription and `null` for free, expired,
+  manual, or unknown-product entitlements.
 
-Store receipt verification (which populates the entitlement row) is a separate ticket.
+Apple receipt verification populates the entitlement row through `POST /Entitlement/VerifyApple`;
+Google Play verification remains a separate ticket.
 
 ## Explanation speech ranges
 

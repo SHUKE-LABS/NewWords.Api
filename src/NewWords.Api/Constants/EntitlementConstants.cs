@@ -38,5 +38,17 @@ namespace NewWords.Api.Constants
         /// Play follow-up (#24). Internal only — not surfaced in <c>EntitlementStatusDto</c>.
         /// </summary>
         public const string AppleStore = "appstore";
+
+        /// <summary>The Apple product identifier for the monthly subscription.</summary>
+        public const string AppleMonthlyProductId = "premium_monthly";
+
+        /// <summary>The Apple product identifier for the yearly subscription.</summary>
+        public const string AppleYearlyProductId = "premium_yearly";
+
+        /// <summary>The status value returned for a monthly premium subscription.</summary>
+        public const string MonthlyPremiumPeriod = "monthly";
+
+        /// <summary>The status value returned for a yearly premium subscription.</summary>
+        public const string YearlyPremiumPeriod = "yearly";
     }
 }
