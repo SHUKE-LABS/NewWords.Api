@@ -58,7 +58,11 @@ public sealed class VocabularyServiceLookupFormTests : IDisposable
                 WordExplanationId INTEGER NOT NULL,
                 Status INTEGER NOT NULL,
                 CreatedAt INTEGER NOT NULL,
-                UpdatedAt INTEGER NOT NULL
+                UpdatedAt INTEGER NOT NULL,
+                ReviewLevel INTEGER NOT NULL DEFAULT 0,
+                SeenCount INTEGER NOT NULL DEFAULT 0,
+                NextDueDate INTEGER NOT NULL DEFAULT 0,
+                LastGradedDate INTEGER NULL
             );
             CREATE TABLE WordLookupForm (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -319,6 +323,7 @@ public sealed class VocabularyServiceLookupFormTests : IDisposable
             new RepositoryBase<WordLookupForm>(db),
             new UserWordRepository(db),
             entitlement.Object,
-            rateLimiter.Object);
+            rateLimiter.Object,
+            TimeProvider.System);
     }
 }

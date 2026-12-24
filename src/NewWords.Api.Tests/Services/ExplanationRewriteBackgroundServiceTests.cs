@@ -494,7 +494,11 @@ public sealed class ExplanationRewriteBackgroundServiceTests : IDisposable
                 WordExplanationId INTEGER NOT NULL,
                 Status INTEGER NOT NULL,
                 CreatedAt INTEGER NOT NULL,
-                UpdatedAt INTEGER NOT NULL
+                UpdatedAt INTEGER NOT NULL,
+                ReviewLevel INTEGER NOT NULL DEFAULT 0,
+                SeenCount INTEGER NOT NULL DEFAULT 0,
+                NextDueDate INTEGER NOT NULL DEFAULT 0,
+                LastGradedDate INTEGER NULL
             );
             """);
         return db;

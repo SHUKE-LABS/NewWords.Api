@@ -484,3 +484,18 @@ After migration:
 - [ ] UI shows version navigator (1/3, 2/3, etc)
 - [ ] Default explanation marked with star
 - [ ] Cache invalidation works after refresh/switch
+
+---
+
+## Review Loop State Migration (20)
+
+`20_user_word_review.sql` adds `ReviewLevel`, `SeenCount`, `NextDueDate` and `LastGradedDate` to
+`UserWords`, then schedules existing words: newest first, 5 a day per user, starting on the UTC date
+it runs. `Status` is not touched. Only rows with `NextDueDate = 0` are scheduled, so a second run
+changes nothing that is already scheduled.
+
+Check the schedule after the deploy (at most 5 words per user and day):
+
+```sql
+SELECT UserId, NextDueDate, COUNT(*) FROM UserWords GROUP BY UserId, NextDueDate ORDER BY 1, 2;
+```

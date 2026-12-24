@@ -69,7 +69,8 @@ namespace NewWords.Api.Tests.Services
             _wordLookupFormRepoMock.Object,
             _userWordRepoMock.Object,
             _entitlementServiceMock.Object,
-            rateLimiter ?? _lookupRateLimiterMock.Object
+            rateLimiter ?? _lookupRateLimiterMock.Object,
+            TimeProvider.System
         );
 
         [Fact]
@@ -155,12 +156,14 @@ namespace NewWords.Api.Tests.Services
             };
             var englishUserWord = new UserWord
             {
+                Id = 1,
                 UserId = userId,
                 WordCollectionId = wordCollectionId,
                 WordExplanationId = 101
             };
             var chineseUserWord = new UserWord
             {
+                Id = 2,
                 UserId = userId,
                 WordCollectionId = wordCollectionId,
                 WordExplanationId = 201
@@ -179,16 +182,13 @@ namespace NewWords.Api.Tests.Services
                     It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
                 .ReturnsAsync((Expression<Func<UserWord, bool>> predicate, string? _) =>
                     userWords.FirstOrDefault(predicate.Compile()));
-            _userWordRepoMock.Setup(r => r.UpdateAsync(It.IsAny<UserWord>())).ReturnsAsync(true);
 
             var service = CreateService();
 
             await service.SwitchUserDefaultExplanationAsync(userId, wordCollectionId, 202);
 
-            englishUserWord.WordExplanationId.Should().Be(101);
-            chineseUserWord.WordExplanationId.Should().Be(202);
-            _userWordRepoMock.Verify(r => r.UpdateAsync(chineseUserWord), Times.Once);
-            _userWordRepoMock.Verify(r => r.UpdateAsync(englishUserWord), Times.Never);
+            _userWordRepoMock.Verify(r => r.SwitchExplanationAsync(chineseUserWord.Id, 202, It.IsAny<long>()), Times.Once);
+            _userWordRepoMock.Verify(r => r.SwitchExplanationAsync(englishUserWord.Id, It.IsAny<long>(), It.IsAny<long>()), Times.Never);
         }
 
         [Fact]
@@ -516,7 +516,11 @@ namespace NewWords.Api.Tests.Services
                     WordExplanationId INTEGER NOT NULL,
                     Status INTEGER NOT NULL,
                     CreatedAt INTEGER NOT NULL,
-                    UpdatedAt INTEGER NOT NULL
+                    UpdatedAt INTEGER NOT NULL,
+                    ReviewLevel INTEGER NOT NULL DEFAULT 0,
+                    SeenCount INTEGER NOT NULL DEFAULT 0,
+                    NextDueDate INTEGER NOT NULL DEFAULT 0,
+                    LastGradedDate INTEGER NULL
                 )
                 """);
             db.Ado.ExecuteCommand("""
@@ -543,7 +547,8 @@ namespace NewWords.Api.Tests.Services
                 _wordLookupFormRepoMock.Object,
                 _userWordRepoMock.Object,
                 _entitlementServiceMock.Object,
-                _lookupRateLimiterMock.Object);
+                _lookupRateLimiterMock.Object,
+                TimeProvider.System);
 
             var result = await service.GetUserWordsAsync(1, 10, 1);
 
@@ -770,7 +775,6 @@ namespace NewWords.Api.Tests.Services
             _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
                     It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
                 .ReturnsAsync(ownedUserWord); // user owns it
-            _userWordRepoMock.Setup(r => r.UpdateAsync(It.IsAny<UserWord>())).ReturnsAsync(true);
             _entitlementServiceMock.Setup(e => e.FreeWordCap).Returns(1);
             _entitlementServiceMock.Setup(e => e.IsPremiumAsync(1)).ReturnsAsync(false);
             _userWordRepoMock.Setup(r => r.GetUserWordsCountAsync(1, null)).ReturnsAsync(999);
@@ -782,7 +786,7 @@ namespace NewWords.Api.Tests.Services
 
             // Assert
             result.Id.Should().Be(100);
-            _userWordRepoMock.Verify(r => r.UpdateAsync(It.IsAny<UserWord>()), Times.Once);
+            _userWordRepoMock.Verify(r => r.TouchAsync(ownedUserWord.Id, It.IsAny<long>()), Times.Once);
             _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Never);
         }
 
@@ -913,7 +917,6 @@ namespace NewWords.Api.Tests.Services
             _userWordRepoMock.Setup(r => r.GetFirstOrDefaultAsync(
                     It.IsAny<Expression<Func<UserWord, bool>>>(), It.IsAny<string?>()))
                 .ReturnsAsync(existingUserWord);
-            _userWordRepoMock.Setup(r => r.UpdateAsync(It.IsAny<UserWord>())).ReturnsAsync(true);
 
             var service = CreateService();
 
@@ -923,7 +926,7 @@ namespace NewWords.Api.Tests.Services
             // Assert
             result.CreatedAt.Should().Be(12345);            // unchanged
             result.UpdatedAt.Should().BeGreaterThan(12345); // bumped to now
-            _userWordRepoMock.Verify(r => r.UpdateAsync(existingUserWord), Times.Once);
+            _userWordRepoMock.Verify(r => r.TouchAsync(existingUserWord.Id, result.UpdatedAt), Times.Once);
             _userWordRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserWord>()), Times.Never);
             _wordCollectionRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordCollection>()), Times.Never);
             _wordExplanationRepoMock.Verify(r => r.InsertReturnIdentityAsync(It.IsAny<WordExplanation>()), Times.Never);
