@@ -182,6 +182,7 @@ Key entities:
 - **UserWords**: User's vocabulary progress tracking
 - **WordExplanations**: AI-generated word explanations
 - **WordCollections**: Predefined vocabulary sets (CET-4/6, GRE, TOEFL, etc.)
+- **WordLookupForm**: Looked-up forms the model corrected, mapped to the canonical word per language pair
 - **QueryHistory**: Track user interaction history
 - **UserSettings**: Per-user configuration and preferences
 

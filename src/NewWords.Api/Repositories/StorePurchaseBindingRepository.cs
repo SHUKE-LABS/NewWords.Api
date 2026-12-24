@@ -1,6 +1,7 @@
 using Api.Framework;
 using Microsoft.Extensions.Logging;
 using NewWords.Api.Entities;
+using NewWords.Api.Helpers;
 using SqlSugar;
 
 namespace NewWords.Api.Repositories;
@@ -38,7 +39,7 @@ public class StorePurchaseBindingRepository(
                 return true;
             }, logger);
         }
-        catch (Exception exception) when (IsDuplicateKey(exception))
+        catch (Exception exception) when (DuplicateKeyDetector.IsDuplicateKey(exception))
         {
             // The failed transaction has already been rolled back. The committed row is the
             // source of truth for the race winner; do not infer ownership from the exception.
@@ -54,19 +55,5 @@ public class StorePurchaseBindingRepository(
             .Take(1)
             .ToListAsync();
         return bindings.FirstOrDefault();
-    }
-
-    private static bool IsDuplicateKey(Exception exception)
-    {
-        for (var current = exception; current != null; current = current.InnerException)
-        {
-            if (current.Message.Contains("duplicate", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("unique", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

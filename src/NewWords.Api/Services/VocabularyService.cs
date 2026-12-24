@@ -12,6 +12,7 @@ using System.Globalization;
 using System.Diagnostics;
 using NewWords.Api.Constants;
 using NewWords.Api.Exceptions;
+using NewWords.Api.Helpers;
 using NewWords.Api.Models.DTOs.Vocabulary;
 
 namespace NewWords.Api.Services
@@ -23,6 +24,7 @@ namespace NewWords.Api.Services
         ILogger<VocabularyService> logger,
         IRepositoryBase<WordCollection> wordCollectionRepository,
         IRepositoryBase<WordExplanation> wordExplanationRepository,
+        IRepositoryBase<WordLookupForm> wordLookupFormRepository,
         IUserWordRepository userWordRepository,
         IEntitlementService entitlementService,
         IWordLookupRateLimiter lookupRateLimiter)
@@ -209,13 +211,11 @@ namespace NewWords.Api.Services
             localWordLookupStopwatch.Stop();
             metrics.LocalWordLookupMs = Math.Round(localWordLookupStopwatch.Elapsed.TotalMilliseconds, 1);
 
-            if (localWord == null)
-            {
-                return null;
-            }
-
             var localExplanationLookupStopwatch = Stopwatch.StartNew();
-            var explanation = await FindBestExplanationAsync(userId, localWord.Id, learningLanguageCode, explanationLanguageCode);
+            var explanation = localWord == null
+                ? null
+                : await FindBestExplanationAsync(userId, localWord.Id, learningLanguageCode, explanationLanguageCode);
+            explanation ??= await FindExplanationByLookupFormAsync(userId, normalizedWord, learningLanguageCode, explanationLanguageCode);
             localExplanationLookupStopwatch.Stop();
             metrics.LocalExplanationLookupMs = Math.Round(localExplanationLookupStopwatch.Elapsed.TotalMilliseconds, 1);
 
@@ -226,6 +226,29 @@ namespace NewWords.Api.Services
             }
 
             return explanation;
+        }
+
+        /// <summary>
+        /// Follows a form the model corrected before to the canonical word's explanation. Null when
+        /// there is no mapping, its word is soft-deleted, or that word has no explanation for the pair.
+        /// </summary>
+        private async Task<WordExplanation?> FindExplanationByLookupFormAsync(
+            int userId,
+            string normalizedWord,
+            string learningLanguageCode,
+            string explanationLanguageCode)
+        {
+            var mapping = await FindLookupFormAsync(normalizedWord, learningLanguageCode, explanationLanguageCode);
+            if (mapping == null)
+            {
+                return null;
+            }
+
+            var canonicalWord = await wordCollectionRepository.GetFirstOrDefaultAsync(wc =>
+                wc.Id == mapping.WordCollectionId && wc.DeletedAt == null);
+            return canonicalWord == null
+                ? null
+                : await FindBestExplanationAsync(userId, canonicalWord.Id, learningLanguageCode, explanationLanguageCode);
         }
 
         /// <summary>
@@ -304,14 +327,31 @@ namespace NewWords.Api.Services
             metrics.CanonicalExtractMs = Math.Round(canonicalExtractStopwatch.Elapsed.TotalMilliseconds, 1);
 
             WordExplanation? explanation = null;
+            Task PersistAsync() => TransactionHelper.ExecuteInTransactionAsync(db, async () =>
+            {
+                var wordCollectionId = await EnsureCanonicalWordAsync(canonicalWord);
+                explanation = await _HandleExplanation(userId, canonicalWord, learningLanguageCode, explanationLanguageCode, wordCollectionId, aiResult);
+                if (NormalizeWord(canonicalWord) != normalizedWord)
+                {
+                    await RememberLookupFormAsync(normalizedWord, learningLanguageCode, explanationLanguageCode, wordCollectionId);
+                }
+            }, logger);
+
             var transactionStopwatch = Stopwatch.StartNew();
             try
             {
-                await TransactionHelper.ExecuteInTransactionAsync(db, async () =>
+                try
                 {
-                    var wordCollectionId = await _HandleWordCollection(normalizedWord, canonicalWord);
-                    explanation = await _HandleExplanation(userId, canonicalWord, learningLanguageCode, explanationLanguageCode, wordCollectionId, aiResult);
-                }, logger);
+                    await PersistAsync();
+                }
+                catch (Exception ex) when (DuplicateKeyDetector.IsDuplicateKey(ex))
+                {
+                    // A concurrent request committed the same row first. MySQL's repeatable-read
+                    // snapshot hides that row from this transaction, so only a new one can reuse it.
+                    logger.LogInformation("Concurrent insert for word '{WordText}'; retrying the transaction once", normalizedWord);
+                    await PersistAsync();
+                }
+
                 transactionStopwatch.Stop();
                 metrics.TransactionMs = Math.Round(transactionStopwatch.Elapsed.TotalMilliseconds, 1);
             }
@@ -728,64 +768,53 @@ namespace NewWords.Api.Services
             explanation.SpeechRanges = annotationResult.SpeechRanges.ToList();
         }
 
-        // ...existing code...
+        /// <summary>
+        /// Finds or creates the shared row for the headword. The row of the text the user typed is
+        /// never touched: rows carry no language, so it can be a valid word in another language.
+        /// </summary>
+        internal async Task<long> EnsureCanonicalWordAsync(string canonicalWord)
+        {
+            canonicalWord = NormalizeWord(canonicalWord);
+            var existing = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == canonicalWord && wc.DeletedAt == null);
+            return existing?.Id ?? await _AddWordCollection(canonicalWord, DateTime.UtcNow.ToUnixTimeSeconds());
+        }
 
         /// <summary>
-        /// 处理单词规范化：如果AI纠正了用户输入，确保WordCollection只保留标准词。
+        /// Remembers that the model resolved a looked-up form to another word for this language pair.
         /// </summary>
-        /// <param name="userInput">用户原始输入</param>
-        /// <param name="canonicalWord">AI返回的标准词</param>
-        /// <returns>标准词的WordCollection.Id</returns>
-        internal async Task<long> EnsureCanonicalWordAsync(string userInput, string canonicalWord)
+        private async Task RememberLookupFormAsync(
+            string form,
+            string learningLanguageCode,
+            string explanationLanguageCode,
+            long wordCollectionId)
         {
             var currentTime = DateTime.UtcNow.ToUnixTimeSeconds();
-            userInput = NormalizeWord(userInput);
-            canonicalWord = NormalizeWord(canonicalWord);
-
-            // 查找错词和标准词
-            var wrongEntry = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == userInput && wc.DeletedAt == null);
-            var correctEntry = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == canonicalWord && wc.DeletedAt == null);
-
-            if (correctEntry != null)
+            var mapping = await FindLookupFormAsync(form, learningLanguageCode, explanationLanguageCode);
+            if (mapping == null)
             {
-                // Canonical word exists, soft-delete the typo entry
-                if (wrongEntry != null && wrongEntry.WordText != canonicalWord)
+                await wordLookupFormRepository.InsertAsync(new WordLookupForm
                 {
-                    wrongEntry.DeletedAt = currentTime;
-                    await wordCollectionRepository.UpdateAsync(wrongEntry);
-                }
-                return correctEntry.Id;
+                    Form = form,
+                    LearningLanguage = learningLanguageCode,
+                    ExplanationLanguage = explanationLanguageCode,
+                    WordCollectionId = wordCollectionId,
+                    CreatedAt = currentTime,
+                    UpdatedAt = currentTime
+                });
             }
-            else if (wrongEntry != null && wrongEntry.WordText != canonicalWord)
+            else if (mapping.WordCollectionId != wordCollectionId)
             {
-                // Canonical word does not exist, update typo entry to canonical word
-                wrongEntry.WordText = canonicalWord;
-                wrongEntry.UpdatedAt = currentTime;
-                await wordCollectionRepository.UpdateAsync(wrongEntry);
-                return wrongEntry.Id;
-            }
-            else if (wrongEntry != null)
-            {
-                // User input is already the canonical word
-                wrongEntry.QueryCount++;
-                wrongEntry.UpdatedAt = currentTime;
-                await wordCollectionRepository.UpdateAsync(wrongEntry);
-                return wrongEntry.Id;
-            }
-            else
-            {
-                // 两者都不存在，插入标准词（并发时尝试插入失败则重查）
-                return await _AddWordCollection(canonicalWord, currentTime);
+                mapping.WordCollectionId = wordCollectionId;
+                mapping.UpdatedAt = currentTime;
+                await wordLookupFormRepository.UpdateAsync(mapping);
             }
         }
 
-        // Modified original _HandleWordCollection, added canonicalWord parameter
-        private async Task<long> _HandleWordCollection(string userInput, string? canonicalWord = null)
-        {
-            // If canonicalWord is not specified, default to userInput
-            canonicalWord ??= userInput;
-            return await EnsureCanonicalWordAsync(userInput, canonicalWord);
-        }
+        private Task<WordLookupForm?> FindLookupFormAsync(string form, string learningLanguageCode, string explanationLanguageCode) =>
+            wordLookupFormRepository.GetFirstOrDefaultAsync(lookupForm =>
+                lookupForm.Form == form &&
+                lookupForm.LearningLanguage == learningLanguageCode &&
+                lookupForm.ExplanationLanguage == explanationLanguageCode);
 
         /// <summary>
         /// Normalize word text for consistent comparisons and storage by trimming surrounding
@@ -869,10 +898,18 @@ namespace NewWords.Api.Services
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Insert WordCollection failed for '{WordText}'; attempting to re-query existing record", normalized);
-                // Likely a duplicate-key caused by concurrent insert; try to find existing record
-                var existing = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == normalized && wc.DeletedAt == null);
+                // The unique index on WordText also covers soft-deleted rows, so the conflict is either
+                // a concurrent insert or a deleted row to bring back.
+                var existing = await wordCollectionRepository.GetFirstOrDefaultAsync(wc => wc.WordText == normalized);
                 if (existing != null)
                 {
+                    if (existing.DeletedAt != null)
+                    {
+                        existing.DeletedAt = null;
+                        existing.UpdatedAt = currentTime;
+                        await wordCollectionRepository.UpdateAsync(existing);
+                    }
+
                     return existing.Id;
                 }
                 // If not found, rethrow original exception for visibility
