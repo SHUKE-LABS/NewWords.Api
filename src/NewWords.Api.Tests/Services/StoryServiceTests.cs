@@ -3,6 +3,7 @@ using System.Text;
 using Api.Framework;
 using FluentAssertions;
 using LLM;
+using LLM.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -170,6 +171,72 @@ public class StoryServiceTests
     }
 
     [Fact]
+    public async Task GenerateStoryForUserAsync_PersistsUsersNativeLanguage()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStoryGenerationUserAndWord(db, "zh-CN", "es");
+
+        Mock<ILanguageService> languageService = CreateStoryLanguageService();
+        Mock<IConfigurationService> configurationService = CreateStoryConfigurationService();
+        Mock<IRepositoryBase<Story>> storyRepository = new();
+        Story? insertedStory = null;
+        storyRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
+            .Callback<Story>(story => insertedStory = story)
+            .ReturnsAsync(101L);
+        Mock<IRepositoryBase<StoryWord>> storyWordRepository = new();
+        storyWordRepository
+            .Setup(repository => repository.InsertAsync(It.IsAny<StoryWord>()))
+            .ReturnsAsync(true);
+
+        StoryService service = CreateGenerationService(
+            db,
+            languageService.Object,
+            configurationService.Object,
+            storyRepository.Object,
+            storyWordRepository.Object);
+
+        Story? result = await service.GenerateStoryForUserAsync(CurrentUserId);
+
+        result.Should().NotBeNull();
+        insertedStory.Should().NotBeNull();
+        insertedStory!.NativeLanguage.Should().Be("zh-CN");
+        result!.NativeLanguage.Should().Be("zh-CN");
+    }
+
+    [Fact]
+    public async Task GenerateStoryWithWordsAsync_PersistsUsersNativeLanguage()
+    {
+        using SqlSugarClient db = CreateDatabase();
+        InsertStoryGenerationUserAndWord(db, "ja", "es");
+
+        Mock<ILanguageService> languageService = CreateStoryLanguageService();
+        Mock<IConfigurationService> configurationService = CreateStoryConfigurationService();
+        Mock<IRepositoryBase<Story>> storyRepository = new();
+        Story? insertedStory = null;
+        storyRepository
+            .Setup(repository => repository.InsertReturnIdentityAsync(It.IsAny<Story>()))
+            .Callback<Story>(story => insertedStory = story)
+            .ReturnsAsync(102L);
+
+        StoryService service = CreateGenerationService(
+            db,
+            languageService.Object,
+            configurationService.Object,
+            storyRepository.Object);
+
+        List<Story> result = await service.GenerateStoryWithWordsAsync(
+            CurrentUserId,
+            new List<string> { "hola" },
+            "es");
+
+        result.Should().ContainSingle();
+        insertedStory.Should().NotBeNull();
+        insertedStory!.NativeLanguage.Should().Be("ja");
+        result.Single().NativeLanguage.Should().Be("ja");
+    }
+
+    [Fact]
     public async Task GetUserStoriesAndFavoritesAsync_ReturnEveryLanguage()
     {
         using SqlSugarClient db = CreateDatabase();
@@ -205,6 +272,57 @@ public class StoryServiceTests
             Mock.Of<IRepositoryBase<StoryWord>>(),
             Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
             Mock.Of<IRepositoryBase<UserStoryRead>>());
+    }
+
+    private static StoryService CreateGenerationService(
+        SqlSugarClient db,
+        ILanguageService languageService,
+        IConfigurationService configurationService,
+        IRepositoryBase<Story> storyRepository,
+        IRepositoryBase<StoryWord>? storyWordRepository = null)
+    {
+        return new StoryService(
+            db,
+            Mock.Of<IUserRepository>(),
+            languageService,
+            configurationService,
+            NullLogger<StoryService>.Instance,
+            storyRepository,
+            storyWordRepository ?? Mock.Of<IRepositoryBase<StoryWord>>(),
+            Mock.Of<IRepositoryBase<UserFavoriteStory>>(),
+            Mock.Of<IRepositoryBase<UserStoryRead>>());
+    }
+
+    private static Mock<ILanguageService> CreateStoryLanguageService()
+    {
+        Mock<ILanguageService> languageService = new();
+        languageService
+            .Setup(service => service.GetStoryWithFallbackAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()))
+            .ReturnsAsync(new StoryResult
+            {
+                IsSuccess = true,
+                Content = "Generated story",
+                ModelName = "test-model"
+            });
+        return languageService;
+    }
+
+    private static Mock<IConfigurationService> CreateStoryConfigurationService()
+    {
+        Mock<IConfigurationService> configurationService = new();
+        configurationService
+            .Setup(service => service.GetLanguageName(It.IsAny<string>()))
+            .Returns((string code) => code switch
+            {
+                "es" => "Spanish",
+                "zh-CN" => "Chinese",
+                "ja" => "Japanese",
+                _ => code
+            });
+        return configurationService;
     }
 
     private static Mock<IUserRepository> CreateUserRepository(string currentLearningLanguage, string nativeLanguage = "en")
@@ -260,9 +378,81 @@ public class StoryServiceTests
                 StoryId INTEGER NOT NULL,
                 FirstReadAt INTEGER NOT NULL
             );
+            CREATE TABLE Users (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Email TEXT NOT NULL,
+                EmailVerified INTEGER NOT NULL,
+                Salt TEXT NOT NULL,
+                Gravatar TEXT NOT NULL,
+                PasswordHash TEXT NOT NULL,
+                NativeLanguage TEXT NOT NULL,
+                CurrentLearningLanguage TEXT NOT NULL,
+                LanguageSetupCompleted INTEGER NOT NULL,
+                CreatedAt INTEGER NOT NULL,
+                UpdatedAt INTEGER NULL,
+                DeletedAt INTEGER NULL,
+                LastStoryGenerationAt INTEGER NULL
+            );
+            CREATE TABLE WordCollection (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                WordText TEXT NOT NULL,
+                QueryCount INTEGER NOT NULL,
+                CreatedAt INTEGER NOT NULL,
+                UpdatedAt INTEGER NULL,
+                DeletedAt INTEGER NULL
+            );
+            CREATE TABLE WordExplanations (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                WordCollectionId INTEGER NOT NULL,
+                WordText TEXT NOT NULL,
+                LearningLanguage TEXT NOT NULL,
+                ExplanationLanguage TEXT NOT NULL,
+                MarkdownExplanation TEXT NOT NULL,
+                AnnotatedMarkdownExplanation TEXT NULL,
+                Pronunciation TEXT NULL,
+                Definitions TEXT NULL,
+                Examples TEXT NULL,
+                CreatedAt INTEGER NOT NULL,
+                ProviderModelName TEXT NULL
+            );
+            CREATE TABLE UserWords (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                UserId INTEGER NOT NULL,
+                WordCollectionId INTEGER NOT NULL,
+                WordExplanationId INTEGER NOT NULL,
+                Status INTEGER NOT NULL,
+                CreatedAt INTEGER NOT NULL,
+                UpdatedAt INTEGER NOT NULL
+            );
             """);
 
         return db;
+    }
+
+    private static void InsertStoryGenerationUserAndWord(
+        SqlSugarClient db,
+        string nativeLanguage,
+        string learningLanguage)
+    {
+        db.Ado.ExecuteCommand($"""
+            INSERT INTO Users (
+                Id, Email, EmailVerified, Salt, Gravatar, PasswordHash,
+                NativeLanguage, CurrentLearningLanguage, LanguageSetupCompleted,
+                CreatedAt, UpdatedAt, DeletedAt, LastStoryGenerationAt)
+            VALUES ({CurrentUserId}, 'story-test@example.com', 1, 'salt', '', 'hash',
+                    '{nativeLanguage}', '{learningLanguage}', 1, 1, NULL, NULL, NULL);
+            INSERT INTO WordCollection (Id, WordText, QueryCount, CreatedAt, UpdatedAt, DeletedAt)
+            VALUES (1, 'hola', 0, 1, NULL, NULL);
+            INSERT INTO WordExplanations (
+                Id, WordCollectionId, WordText, LearningLanguage, ExplanationLanguage,
+                MarkdownExplanation, AnnotatedMarkdownExplanation, Pronunciation,
+                Definitions, Examples, CreatedAt, ProviderModelName)
+            VALUES (1, 1, 'hola', '{learningLanguage}', '{nativeLanguage}',
+                    'hello', NULL, NULL, NULL, NULL, 1, 'test-model');
+            INSERT INTO UserWords (
+                Id, UserId, WordCollectionId, WordExplanationId, Status, CreatedAt, UpdatedAt)
+            VALUES (1, {CurrentUserId}, 1, 1, 0, 1, 1);
+            """);
     }
 
     private static long InsertStory(
