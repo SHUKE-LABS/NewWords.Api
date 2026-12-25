@@ -12,6 +12,7 @@ namespace NewWords.Api.Controllers
     public class EntitlementController(
         IEntitlementService entitlementService,
         IAppStoreService appStoreService,
+        IGooglePlayService googlePlayService,
         ICurrentUser currentUser)
         : BaseController
     {
@@ -48,6 +49,25 @@ namespace NewWords.Api.Controllers
             }
 
             var status = await appStoreService.VerifyAndGrantAsync(userId, request.TransactionId);
+            return new SuccessfulResult<EntitlementStatusDto>(status);
+        }
+
+        /// <summary>
+        /// Verifies a Google Play purchase token via the Play Developer API and, when it is an
+        /// active subscription to an allowed product, grants/renews premium. Restore reuses this
+        /// endpoint. Returns the user's fresh entitlement status; any other purchase grants nothing
+        /// and fails with <see cref="EntitlementConstants.GoogleVerificationFailedErrorCode"/>.
+        /// </summary>
+        [HttpPost]
+        public async Task<ApiResult<EntitlementStatusDto>> VerifyGoogle([FromBody] VerifyGooglePurchaseRequest request)
+        {
+            var userId = currentUser.Id;
+            if (userId == 0)
+            {
+                throw new BusinessException("User not authenticated or ID not found.");
+            }
+
+            var status = await googlePlayService.VerifyAndGrantAsync(userId, request.PurchaseToken);
             return new SuccessfulResult<EntitlementStatusDto>(status);
         }
     }

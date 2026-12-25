@@ -5,6 +5,7 @@ using NewWords.Api.Helpers;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
 using NewWords.Api.Services.AppleAppStore;
+using NewWords.Api.Services.GooglePlay;
 using NewWords.Api.Services.interfaces;
 
 namespace NewWords.Api.Extensions;
@@ -48,6 +49,8 @@ public static class ServiceExtensions
         services.AddSingleton<IAppStoreTransactionClient, AppStoreTransactionClient>();
         services.AddSingleton<IAppleTransactionVerifier, AppleTransactionVerifier>();
         services.AddSingleton<IAppStoreService, AppStoreService>();
+        services.AddSingleton<IGooglePlaySubscriptionClient, GooglePlaySubscriptionClient>();
+        services.AddSingleton<IGooglePlayService, GooglePlayService>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IWordLookupRateLimiter, WordLookupRateLimiter>();
         services.AddSingleton<IWordAddRateLimiter, WordAddRateLimiter>();

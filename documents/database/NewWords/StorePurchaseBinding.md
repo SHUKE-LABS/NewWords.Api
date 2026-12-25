@@ -8,8 +8,8 @@ entitlements do not require a binding backfill.
  Field                 | Type        | Null | Default | Comment
 -----------------------|-------------|------|---------|---------
  Id                    | bigint      | NO   |         | Primary key, auto-increment
- Store                 | varchar(32) | NO   |         | Store namespace, e.g. `appstore`
- OriginalTransactionId | varchar(255)| NO   |         | Store purchase identity
+ Store                 | varchar(32) | NO   |         | Store namespace: `appstore` or `playstore`
+ OriginalTransactionId | varchar(255)| NO   |         | Store purchase identity; for `playstore`, the SHA-256 (hex) of the purchase token
  UserId                | int         | NO   |         | Owning user
  CreatedAt             | bigint      | NO   |         | Unix seconds
 
