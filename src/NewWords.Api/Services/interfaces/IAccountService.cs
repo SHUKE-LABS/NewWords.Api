@@ -14,5 +14,12 @@ namespace NewWords.Api.Services.interfaces
         /// <param name="updateDto">The language data to update.</param>
         /// <returns>True if the update was successful, false otherwise (e.g., user not found).</returns>
         Task<bool> UpdateUserLanguagesAsync(long userId, UpdateLanguagesRequestDto updateDto);
+
+        /// <summary>
+        /// Ends all sessions of a user: every JWT issued before is rejected.
+        /// </summary>
+        /// <param name="userId">The ID of the user to sign out.</param>
+        /// <returns>True if the sessions were ended, false if the account no longer exists.</returns>
+        Task<bool> SignOutEverywhereAsync(long userId);
     }
 }

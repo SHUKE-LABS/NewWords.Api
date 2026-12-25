@@ -49,6 +49,24 @@ namespace NewWords.Api.Controllers
         }
 
         /// <summary>
+        /// Ends all sessions of the authenticated user, including the one that makes this call.
+        /// </summary>
+        [HttpPost]
+        public async Task<ApiResult> SignOutEverywhere()
+        {
+            var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!long.TryParse(userIdString, out var userId))
+            {
+                throw new BusinessException("Invalid user ID.");
+            }
+
+            var success = await accountService.SignOutEverywhereAsync(userId);
+            return success
+                ? Success("Signed out on all devices.")
+                : Fail("Account not found.");
+        }
+
+        /// <summary>
         /// Updates the current user's language preferences.
         /// </summary>
         /// <param name="updateDto">The language preferences to update.</param>

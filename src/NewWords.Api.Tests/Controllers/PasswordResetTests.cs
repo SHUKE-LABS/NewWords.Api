@@ -29,7 +29,10 @@ using Xunit;
 
 namespace NewWords.Api.Tests.Controllers;
 
-/// <summary>Password reset over HTTP, with the real services on SQLite and a fake mail sender.</summary>
+/// <summary>
+/// Password reset and signing out everywhere over HTTP, with the real services on SQLite and a fake mail
+/// sender.
+/// </summary>
 public sealed class PasswordResetTests : IAsyncLifetime
 {
     private const string Alice = "alice@example.com";
@@ -275,6 +278,51 @@ public sealed class PasswordResetTests : IAsyncLifetime
         (await ProfileStatusAsync(await SignInAsync("Login", NewPassword))).Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task SignOutEverywhere_EndsEarlierSessionsOfThatUserOnly()
+    {
+        var password = await SignInAsync("Login");
+        var google = await SignInAsync("GoogleLogin");
+        var refresh = await SendAsync(HttpMethod.Post, "/account/refreshToken", google);
+        var refreshed = await TokenInAsync(refresh);
+        var otherUser = await SignInAsync("Register");
+        foreach (var jwt in new[] { password, google, refreshed, otherUser })
+        {
+            (await ProfileStatusAsync(jwt)).Should().Be(HttpStatusCode.OK);
+        }
+
+        var response = await SendAsync(HttpMethod.Post, "/account/signOutEverywhere", password);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("\"successful\":true");
+        foreach (var jwt in new[] { password, google, refreshed })
+        {
+            (await ProfileStatusAsync(jwt)).Should().Be(HttpStatusCode.Unauthorized);
+        }
+
+        (await ProfileStatusAsync(otherUser)).Should().Be(HttpStatusCode.OK);
+        (await ProfileStatusAsync(await SignInAsync("Login"))).Should().Be(HttpStatusCode.OK);
+        (await ProfileStatusAsync(await SignInAsync("GoogleLogin"))).Should().Be(HttpStatusCode.OK);
+        AliceRow().PasswordHash.Should().Be(OldPasswordHash);
+        SessionVersions().Should().Equal(1, 0, 0, 0);
+    }
+
+    [Fact]
+    public async Task SignOutEverywhere_WithoutAValidJwt_Returns401AndChangesNothing()
+    {
+        var ended = await SignInAsync("Login");
+        _db.Ado.ExecuteCommand("UPDATE Users SET SessionVersion = 1 WHERE Id = 1");
+
+        foreach (var jwt in new[] { null, "not-a-jwt", ended })
+        {
+            var response = await SendAsync(HttpMethod.Post, "/account/signOutEverywhere", jwt);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+
+        SessionVersions().Should().Equal(1, 0, 0);
+    }
+
     [Theory]
     [InlineData("Register", 0)]
     [InlineData("Login", 3)]
@@ -462,7 +510,11 @@ public sealed class PasswordResetTests : IAsyncLifetime
             "AppleLogin" => new { idToken = "apple-token" },
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         };
-        var response = await _client.PostAsJsonAsync($"/Auth/{action}", body);
+        return await TokenInAsync(await _client.PostAsJsonAsync($"/Auth/{action}", body));
+    }
+
+    private static async Task<string> TokenInAsync(HttpResponseMessage response)
+    {
         var answer = await response.Content.ReadFromJsonAsync<JsonElement>();
         return answer.GetProperty("data").GetProperty("token").GetString()!;
     }
@@ -472,13 +524,17 @@ public sealed class PasswordResetTests : IAsyncLifetime
         return (await SendAsync(HttpMethod.Get, "/User/MyProfile", jwt)).StatusCode;
     }
 
-    private Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string jwt, object? body = null)
+    private Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? jwt, object? body = null)
     {
         var request = new HttpRequestMessage(method, path)
         {
             Content = body == null ? null : JsonContent.Create(body),
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        if (jwt != null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        }
+
         return _client.SendAsync(request);
     }
 
@@ -510,6 +566,9 @@ public sealed class PasswordResetTests : IAsyncLifetime
     }
 
     private User AliceRow() => _db.Queryable<User>().Single(user => user.Email == Alice);
+
+    private List<int> SessionVersions() =>
+        _db.Queryable<User>().OrderBy(user => user.Id).Select(user => user.SessionVersion).ToList();
 
     private List<PasswordResetToken> Tokens() => _db.Queryable<PasswordResetToken>().ToList();
 
