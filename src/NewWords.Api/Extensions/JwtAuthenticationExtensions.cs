@@ -5,6 +5,7 @@ using Api.Framework.Models;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using NewWords.Api.Repositories;
+using NewWords.Api.Services;
 
 namespace NewWords.Api.Extensions;
 
@@ -29,17 +30,18 @@ public static class JwtAuthenticationExtensions
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.Zero
             };
-            options.Events = new JwtBearerEvents { OnTokenValidated = RequireExistingUserAsync };
+            options.Events = new JwtBearerEvents { OnTokenValidated = RequireCurrentSessionAsync };
         });
 
         JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
     }
 
     /// <summary>
-    /// Rejects a valid token whose account is gone. Clients sign out on 401, so a database error
-    /// must propagate instead of failing authentication: an outage would sign out every user.
+    /// Rejects a valid token whose account is gone or whose session has ended. Clients sign out on
+    /// 401, so a database error must propagate instead of failing authentication: an outage would
+    /// sign out every user.
     /// </summary>
-    private static async Task RequireExistingUserAsync(TokenValidatedContext context)
+    private static async Task RequireCurrentSessionAsync(TokenValidatedContext context)
     {
         if (!int.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
         {
@@ -53,6 +55,12 @@ public static class JwtAuthenticationExtensions
         if (user == null)
         {
             context.Fail("The account no longer exists.");
+            return;
+        }
+
+        if (!SessionClaims.IsCurrent(context.Principal!, user))
+        {
+            context.Fail("The session has ended.");
         }
     }
 }

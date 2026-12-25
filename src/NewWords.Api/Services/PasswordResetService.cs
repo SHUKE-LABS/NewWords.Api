@@ -93,7 +93,13 @@ public class PasswordResetService(
             }
 
             var updatedUsers = await userRepository.UpdateAsync(
-                _ => new User { PasswordHash = passwordHash, EmailVerified = 1, UpdatedAt = now },
+                user => new User
+                {
+                    PasswordHash = passwordHash,
+                    EmailVerified = 1,
+                    SessionVersion = user.SessionVersion + 1,
+                    UpdatedAt = now,
+                },
                 candidate => candidate.Id == storedToken.UserId && candidate.DeletedAt == null);
             if (updatedUsers != 1)
             {

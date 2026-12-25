@@ -31,7 +31,7 @@ internal static class PasswordResetPages
     {
         return Page(
             "Password changed",
-            "<p>You can now sign in with your new password.</p>" + HomeLink,
+            "<p>All devices were signed out. You can now sign in with your new password.</p>" + HomeLink,
             StatusCodes.Status200OK);
     }
 

@@ -23,8 +23,13 @@ public sealed class PasswordVerificationService(IUserRepository userRepository)
             StringComparison.Ordinal);
         if (isLegacyValid)
         {
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 11);
-            await userRepository.UpdateAsync(user);
+            var verifiedHash = user.PasswordHash;
+            var upgradedHash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 11);
+            user.PasswordHash = upgradedHash;
+            // Only while the verified hash is still stored, so a password reset in between is kept.
+            await userRepository.UpdateAsync(
+                _ => new User { PasswordHash = upgradedHash },
+                candidate => candidate.Id == user.Id && candidate.PasswordHash == verifiedHash);
         }
 
         return isLegacyValid;

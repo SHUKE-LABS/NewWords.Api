@@ -1278,6 +1278,7 @@ public class StoryServiceTests
                 Salt TEXT NOT NULL,
                 Gravatar TEXT NOT NULL,
                 PasswordHash TEXT NOT NULL,
+                SessionVersion INTEGER NOT NULL DEFAULT 0,
                 NativeLanguage TEXT NOT NULL,
                 CurrentLearningLanguage TEXT NOT NULL,
                 LanguageSetupCompleted INTEGER NOT NULL,

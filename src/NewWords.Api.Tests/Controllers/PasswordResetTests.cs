@@ -1,4 +1,6 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -6,6 +8,7 @@ using Api.Framework;
 using Api.Framework.Helper;
 using Api.Framework.Models;
 using FluentAssertions;
+using Google.Apis.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -60,6 +63,7 @@ public sealed class PasswordResetTests : IAsyncLifetime
                 Salt TEXT NOT NULL DEFAULT '',
                 Gravatar TEXT NOT NULL DEFAULT '',
                 PasswordHash TEXT NOT NULL DEFAULT '',
+                SessionVersion INTEGER NOT NULL DEFAULT 0,
                 NativeLanguage TEXT NOT NULL DEFAULT 'zh',
                 CurrentLearningLanguage TEXT NOT NULL DEFAULT 'en',
                 LanguageSetupCompleted INTEGER NOT NULL DEFAULT 1,
@@ -90,7 +94,10 @@ public sealed class PasswordResetTests : IAsyncLifetime
                 (1, '{Alice}', '{OldPasswordHash}', NULL),
                 (2, '{GoogleOnly}', '', NULL),
                 (3, 'deleted@example.com', '{OldPasswordHash}', 5);
-            INSERT INTO UserExternalLogin (UserId, Provider, ProviderSubject, CreatedAt) VALUES (2, 'google', 'g-2', 1);
+            INSERT INTO UserExternalLogin (UserId, Provider, ProviderSubject, CreatedAt) VALUES
+                (1, 'google', 'alice-google', 1),
+                (1, 'apple', 'alice-apple', 1),
+                (2, 'google', 'g-2', 1);
             """);
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -109,9 +116,17 @@ public sealed class PasswordResetTests : IAsyncLifetime
         services.AddSingleton<IEmailSender>(_mail);
         services.AddSingleton<IPasswordResetService, PasswordResetService>();
         services.AddSingleton<IAuthService, AuthService>();
-        services.AddSingleton(Mock.Of<IGoogleAuthService>());
-        services.AddSingleton(Mock.Of<IAppleAuthService>());
-        services.AddSingleton(Mock.Of<IAccountService>());
+        services.AddSingleton<IGoogleAuthService, GoogleAuthService>();
+        services.AddSingleton<IAppleAuthService, AppleAuthService>();
+        services.AddSingleton(Mock.Of<IGoogleIdTokenVerifier>(verifier =>
+            verifier.VerifyAsync("google-token") ==
+            Task.FromResult(new GoogleJsonWebSignature.Payload { Subject = "alice-google" })));
+        services.AddSingleton(Mock.Of<IAppleIdTokenVerifier>(verifier =>
+            verifier.VerifyAsync("apple-token") ==
+            Task.FromResult(new AppleIdTokenPayload("alice-apple", null, false, false))));
+        services.AddSingleton(Mock.Of<IAppleSignInClient>());
+        services.AddSingleton<IUserService, UserService>();
+        services.AddSingleton<IAccountService, AccountService>();
         services.AddSingleton(Mock.Of<IAccountDeletionService>());
         services.AddSingleton(Mock.Of<IEmailVerificationService>());
         services.Configure<EmailVerificationOptions>(options =>
@@ -231,17 +246,94 @@ public sealed class PasswordResetTests : IAsyncLifetime
         var reset = await ResetAsync(token);
 
         reset.Status.Should().Be(HttpStatusCode.OK);
-        reset.Page.Should().Contain("Password changed");
+        reset.Page.Should().Contain("Password changed").And.Contain("All devices were signed out");
         (await LoginAsync(NewPassword)).Should().Contain("\"successful\":true");
         (await LoginAsync(OldPassword)).Should().Contain("\"successful\":false");
         AliceRow().EmailVerified.Should().Be(1);
 
+        var newSession = await SignInAsync("Login", NewPassword);
         await AssertRejectedWithoutChangeAsync(token);
+        (await ProfileStatusAsync(newSession)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Reset_EndsEarlierSessionsOfThatUserOnly()
+    {
+        var password = await SignInAsync("Login");
+        var google = await SignInAsync("GoogleLogin");
+        var otherUser = await SignInAsync("Register");
+        foreach (var jwt in new[] { password, google, otherUser })
+        {
+            (await ProfileStatusAsync(jwt)).Should().Be(HttpStatusCode.OK);
+        }
+
+        await ResetAsync(await RequestTokenAsync());
+
+        (await ProfileStatusAsync(password)).Should().Be(HttpStatusCode.Unauthorized);
+        (await ProfileStatusAsync(google)).Should().Be(HttpStatusCode.Unauthorized);
+        (await ProfileStatusAsync(otherUser)).Should().Be(HttpStatusCode.OK);
+        (await ProfileStatusAsync(await SignInAsync("Login", NewPassword))).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("Register", 0)]
+    [InlineData("Login", 3)]
+    [InlineData("GoogleLogin", 3)]
+    [InlineData("AppleLogin", 3)]
+    public async Task SignIn_IssuesAWorkingJwtWithTheCurrentVersion(string action, int version)
+    {
+        _db.Ado.ExecuteCommand("UPDATE Users SET SessionVersion = 3");
+
+        var jwt = await SignInAsync(action);
+
+        new JwtSecurityTokenHandler().ReadJwtToken(jwt).Claims
+            .Single(claim => claim.Type == SessionClaims.VersionClaimType).Value.Should().Be(version.ToString());
+        (await ProfileStatusAsync(jwt)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("/User/UpdateMyProfile", "currentLearningLanguage")]
+    [InlineData("/Account/UpdateLanguages", "learningLanguage")]
+    public async Task LanguageUpdate_ThatWritesAfterAReset_KeepsTheNewPasswordAndVersion(
+        string path, string learningLanguageField)
+    {
+        var jwt = await SignInAsync("Login");
+        var resetRan = ResetBeforeTheNextUserUpdate();
+
+        var response = await SendAsync(HttpMethod.Put, path, jwt, new Dictionary<string, string>
+        {
+            ["nativeLanguage"] = "fr",
+            [learningLanguageField] = "de",
+        });
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("\"successful\":true");
+        resetRan().Should().BeTrue();
+        var user = AliceRow();
+        user.PasswordHash.Should().Be("hash-from-reset");
+        user.SessionVersion.Should().Be(1);
+        user.NativeLanguage.Should().Be("fr");
+        user.CurrentLearningLanguage.Should().Be("de");
+    }
+
+    [Fact]
+    public async Task LegacyHashUpgrade_ThatWritesAfterAReset_KeepsTheNewPasswordAndVersion()
+    {
+        _db.Ado.ExecuteCommand(
+            $"UPDATE Users SET PasswordHash = '{CommonHelper.CalculateSha256Hash(OldPassword)}' WHERE Id = 1");
+        var resetRan = ResetBeforeTheNextUserUpdate();
+
+        var jwt = await SignInAsync("Login");
+
+        resetRan().Should().BeTrue();
+        AliceRow().PasswordHash.Should().Be("hash-from-reset");
+        AliceRow().SessionVersion.Should().Be(1);
+        (await ProfileStatusAsync(jwt)).Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Fact]
     public async Task Reset_WithAnExpiredReplacedOrUnknownToken_ChangesNothing()
     {
+        var jwt = await SignInAsync("Login");
         var replaced = await RequestTokenAsync();
         var expired = await RequestTokenAsync();
         await AssertRejectedWithoutChangeAsync(replaced);
@@ -250,6 +342,7 @@ public sealed class PasswordResetTests : IAsyncLifetime
         await AssertRejectedWithoutChangeAsync(expired);
         await AssertRejectedWithoutChangeAsync("unknown");
         await AssertRejectedWithoutChangeAsync("");
+        (await ProfileStatusAsync(jwt)).Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -356,6 +449,64 @@ public sealed class PasswordResetTests : IAsyncLifetime
     {
         var response = await _client.PostAsJsonAsync("/Auth/Login", new { email = Alice, password });
         return await response.Content.ReadAsStringAsync();
+    }
+
+    /// <summary>Signs Alice in, or registers a new user, and returns the JWT.</summary>
+    private async Task<string> SignInAsync(string action, string password = OldPassword)
+    {
+        object body = action switch
+        {
+            "Register" => new { email = "new@example.com", password, nativeLanguage = "zh", learningLanguage = "en" },
+            "Login" => new { email = Alice, password },
+            "GoogleLogin" => new { idToken = "google-token" },
+            "AppleLogin" => new { idToken = "apple-token" },
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
+        var response = await _client.PostAsJsonAsync($"/Auth/{action}", body);
+        var answer = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return answer.GetProperty("data").GetProperty("token").GetString()!;
+    }
+
+    private async Task<HttpStatusCode> ProfileStatusAsync(string jwt)
+    {
+        return (await SendAsync(HttpMethod.Get, "/User/MyProfile", jwt)).StatusCode;
+    }
+
+    private Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string jwt, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, path)
+        {
+            Content = body == null ? null : JsonContent.Create(body),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        return _client.SendAsync(request);
+    }
+
+    /// <summary>
+    /// Commits a reset of Alice's password on another connection just before the next UPDATE of Users,
+    /// that is, after the request has read the user. The returned function tells whether it ran.
+    /// </summary>
+    private Func<bool> ResetBeforeTheNextUserUpdate()
+    {
+        var ran = false;
+        _db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (ran || !Regex.IsMatch(sql, @"^\s*UPDATE\s+\W?Users\b", RegexOptions.IgnoreCase))
+            {
+                return;
+            }
+
+            ran = true;
+            using var other = new SqlSugarClient(new ConnectionConfig
+            {
+                ConnectionString = $"DataSource={_databasePath};Pooling=False",
+                DbType = DbType.Sqlite,
+                IsAutoCloseConnection = true
+            });
+            other.Ado.ExecuteCommand(
+                "UPDATE Users SET PasswordHash = 'hash-from-reset', SessionVersion = SessionVersion + 1 WHERE Id = 1");
+        };
+        return () => ran;
     }
 
     private User AliceRow() => _db.Queryable<User>().Single(user => user.Email == Alice);

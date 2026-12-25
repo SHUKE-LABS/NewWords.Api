@@ -35,6 +35,12 @@ namespace NewWords.Api.Entities
         public string PasswordHash { get; set; } = string.Empty;
 
         /// <summary>
+        /// Must match the version in the user's JWT; raising it ends all existing sessions.
+        /// </summary>
+        [SugarColumn(IsNullable = false)]
+        public int SessionVersion { get; set; }
+
+        /// <summary>
         /// User's native language code (e.g., "zh-CN", "en-US") (Required).
         /// </summary>
         [SugarColumn(IsNullable = false, Length = 10)] // Added length

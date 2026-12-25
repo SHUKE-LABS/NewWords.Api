@@ -114,7 +114,8 @@ namespace NewWords.Api.Tests.Services
                 new LoginRequest { Email = user.Email, Password = password }, JwtConfig);
 
             session.Token.Should().NotBeNullOrWhiteSpace();
-            _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Never);
+            _userRepoMock.Verify(r => r.UpdateAsync(
+                It.IsAny<Expression<Func<User, User>>>(), It.IsAny<Expression<Func<User, bool>>>()), Times.Never);
         }
 
         [Fact]
@@ -136,7 +137,8 @@ namespace NewWords.Api.Tests.Services
 
             await act.Should().ThrowAsync<Exception>()
                 .WithMessage("Username or Password is incorrect");
-            _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Never);
+            _userRepoMock.Verify(r => r.UpdateAsync(
+                It.IsAny<Expression<Func<User, User>>>(), It.IsAny<Expression<Func<User, bool>>>()), Times.Never);
         }
 
         [Fact]
@@ -146,9 +148,11 @@ namespace NewWords.Api.Tests.Services
             var user = LegacyUser("alice@example.com", password, "some-salt");
             SetupLookup(user);
             User? updated = null;
-            _userRepoMock.Setup(r => r.UpdateAsync(It.IsAny<User>()))
-                .Callback<User>(u => updated = u)
-                .ReturnsAsync(true);
+            _userRepoMock.Setup(r => r.UpdateAsync(
+                    It.IsAny<Expression<Func<User, User>>>(), It.IsAny<Expression<Func<User, bool>>>()))
+                .Callback((Expression<Func<User, User>> set, Expression<Func<User, bool>> _) =>
+                    updated = set.Compile()(user))
+                .ReturnsAsync(1);
 
             var service = CreateService();
             var session = await service.LoginAsync(
@@ -156,7 +160,8 @@ namespace NewWords.Api.Tests.Services
 
             session.Token.Should().NotBeNullOrWhiteSpace();
             // Rehashed and persisted.
-            _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Once);
+            _userRepoMock.Verify(r => r.UpdateAsync(
+                It.IsAny<Expression<Func<User, User>>>(), It.IsAny<Expression<Func<User, bool>>>()), Times.Once);
             updated.Should().NotBeNull();
             updated!.PasswordHash.Should().StartWith("$2");
             BCrypt.Net.BCrypt.Verify(password, updated.PasswordHash).Should().BeTrue();
@@ -176,7 +181,8 @@ namespace NewWords.Api.Tests.Services
 
             await act.Should().ThrowAsync<Exception>()
                 .WithMessage("Username or Password is incorrect");
-            _userRepoMock.Verify(r => r.UpdateAsync(It.IsAny<User>()), Times.Never);
+            _userRepoMock.Verify(r => r.UpdateAsync(
+                It.IsAny<Expression<Func<User, User>>>(), It.IsAny<Expression<Func<User, bool>>>()), Times.Never);
         }
 
         [Fact]

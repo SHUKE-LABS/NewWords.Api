@@ -8,6 +8,7 @@
  Gravatar                | varchar(255) | YES  |         |
  Salt                    | varchar(64)  | NO   |         |
  PasswordHash            | varchar(200) | NO   |         |
+ SessionVersion          | int          | NO   | 0       | Raising it ends all JWT sessions of the user
  NativeLanguage          | varchar(20)  | NO   |         |
  CurrentLearningLanguage | varchar(20)  | NO   |         |
  LanguageSetupCompleted  | tinyint(1)   | NO   | 1       | Whether the user explicitly completed language setup
