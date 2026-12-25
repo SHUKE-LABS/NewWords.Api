@@ -4,10 +4,13 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NewWords.Api.Models.DTOs.Account;
 using NewWords.Api.Models.DTOs.User;
 using NewWords.Api.Services;
 using NewWords.Api.Services.interfaces;
+using Api.Framework.Helper;
+using Api.Framework.Models;
 using Api.Framework.Result;
 using NewWords.Api.Exceptions;
 
@@ -19,12 +22,31 @@ namespace NewWords.Api.Controllers
         IAccountDeletionService accountDeletionService,
         IEmailVerificationService emailVerificationService,
         IPasswordResetService passwordResetService,
+        IOptions<JwtConfig> jwtConfig,
         ILogger<AccountController> logger) : BaseController
     {
         private const string VerificationSuccessPage =
             "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Email verified</title></head>" +
             "<body><h1>Email verified</h1><p>Your NewWords email has been verified.</p>" +
             "<p><a href='https://newwords.shukebeta.com'>Open NewWords</a></p></body></html>";
+
+        /// <summary>
+        /// Returns a new JWT with the normal lifetime for the session of the presented one. The
+        /// presented JWT stays valid, so requests already on their way with it still work.
+        /// </summary>
+        [HttpPost]
+        public ApiResult<JwtToken> RefreshToken()
+        {
+            var config = jwtConfig.Value;
+            return new SuccessfulResult<JwtToken>(new JwtToken
+            {
+                Token = TokenHelper.JwtTokenGenerator(
+                    SessionClaims.Renew(User),
+                    config.Issuer,
+                    config.SymmetricSecurityKey,
+                    config.TokenExpiresInDays),
+            });
+        }
 
         /// <summary>
         /// Updates the current user's language preferences.

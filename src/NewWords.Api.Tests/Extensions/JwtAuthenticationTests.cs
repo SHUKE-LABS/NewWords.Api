@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -10,10 +11,14 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
+using NewWords.Api.Controllers;
 using NewWords.Api.Exceptions;
 using NewWords.Api.Extensions;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
+using NewWords.Api.Services.interfaces;
 using SqlSugar;
 using Xunit;
 
@@ -29,13 +34,15 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
     private static readonly JwtConfig Jwt = new()
     {
         Issuer = "newwords-tests",
-        SymmetricSecurityKey = "a-test-signing-key-that-is-long-enough-for-every-hmac-algorithm-in-use"
+        SymmetricSecurityKey = "a-test-signing-key-that-is-long-enough-for-every-hmac-algorithm-in-use",
+        TokenExpiresInDays = 7
     };
 
     private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"newwords-jwt-{Guid.NewGuid():N}.db");
     private SqlSugarClient _db = null!;
     private WebApplication _app = null!;
     private HttpClient _client = null!;
+    private Action _afterAuthentication = () => { };
 
     public async Task InitializeAsync()
     {
@@ -74,10 +81,22 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
         builder.Services.AddSingleton<IUserRepository>(new UserRepository(_db));
         builder.Services.AddJwtAuthentication(Jwt);
         builder.Services.AddAuthorization();
+        builder.Services.AddControllers().AddApplicationPart(typeof(AccountController).Assembly);
+        builder.Services.AddSingleton(Options.Create(Jwt));
+        builder.Services.AddSingleton(Mock.Of<IAccountService>());
+        builder.Services.AddSingleton(Mock.Of<IAccountDeletionService>());
+        builder.Services.AddSingleton(Mock.Of<IEmailVerificationService>());
+        builder.Services.AddSingleton(Mock.Of<IPasswordResetService>());
         _app = builder.Build();
         _app.UseExceptionHandler();
         _app.UseAuthentication();
         _app.UseAuthorization();
+        _app.Use((context, next) =>
+        {
+            _afterAuthentication();
+            return next(context);
+        });
+        _app.MapControllers();
         _app.MapGet("/protected", () => "ok").RequireAuthorization();
         _app.MapGet("/anonymous", () => "ok").AllowAnonymous();
         _app.Urls.Add("http://127.0.0.1:0");
@@ -110,7 +129,7 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
     public async Task ProtectedEndpoint_CountsATokenWithoutTheVersionClaimAsVersionZero(
         int userVersion, HttpStatusCode expected)
     {
-        _db.Ado.ExecuteCommand($"UPDATE Users SET SessionVersion = {userVersion}");
+        SetVersion(userVersion);
 
         var response = await GetAsync("/protected", TokenFor(ExistingUserId));
 
@@ -124,10 +143,7 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
     [InlineData("1")]
     public async Task ProtectedEndpoint_RejectsAnyOtherVersionAtVersionZero(string version)
     {
-        var claims = TokenHelper.ClaimsGenerator(ExistingUserId, "1", "existing@example.com")
-            .Append(new Claim(SessionClaims.VersionClaimType, version));
-
-        var response = await GetAsync("/protected", Token(claims.ToArray()));
+        var response = await GetAsync("/protected", Token(VersionedClaims(ExistingUserId, version)));
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
@@ -163,16 +179,119 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
         (await response.Content.ReadAsStringAsync()).Should().Be("ok");
     }
 
-    private Task<HttpResponseMessage> GetAsync(string path, string token)
+    [Fact]
+    public async Task RefreshToken_ContinuesTheSessionWithTheNormalLifetime()
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        SetVersion(3);
+        var presented = Token(VersionedClaims(ExistingUserId, "3"));
+
+        var before = DateTime.UtcNow;
+        var refreshed = await RefreshedTokenAsync(presented);
+        var after = DateTime.UtcNow;
+
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(refreshed);
+        string ClaimValue(string type) => jwt.Claims.Single(claim => claim.Type == type).Value;
+        ClaimValue(ClaimTypes.NameIdentifier).Should().Be(ExistingUserId.ToString());
+        ClaimValue(ClaimTypes.Email).Should().Be("user@example.com");
+        ClaimValue(SessionClaims.VersionClaimType).Should().Be("3");
+        // The JWT stores whole seconds.
+        jwt.ValidTo.Should().BeOnOrAfter(before.AddDays(Jwt.TokenExpiresInDays).AddSeconds(-1))
+            .And.BeOnOrBefore(after.AddDays(Jwt.TokenExpiresInDays));
+        (await StatusAsync(refreshed)).Should().Be(HttpStatusCode.OK);
+        (await StatusAsync(presented)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task RefreshToken_WithoutACurrentSession_Returns401()
+    {
+        SetVersion(1);
+        var rejected = new Dictionary<string, string?>
+        {
+            ["no JWT"] = null,
+            ["expired"] = TokenHelper.JwtTokenGenerator(
+                VersionedClaims(ExistingUserId, "1"), Jwt.Issuer, Jwt.SymmetricSecurityKey,
+                expireInDays: -1, notBeforeInMinutes: 2 * 24 * 60),
+            ["deleted user"] = Token(VersionedClaims(DeletedUserId, "1")),
+            ["ended version"] = Token(VersionedClaims(ExistingUserId, "0")),
+        };
+
+        foreach (var (reason, token) in rejected)
+        {
+            (await RefreshAsync(token)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, reason);
+        }
+
+        // The same claims are accepted when nothing is wrong with them.
+        await RefreshedTokenAsync(Token(VersionedClaims(ExistingUserId, "1")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshToken_FromAnEndedVersion_Returns401(bool versionRaisedDuringTheRefresh)
+    {
+        if (versionRaisedDuringTheRefresh)
+        {
+            _afterAuthentication = () => SetVersion(1);
+        }
+
+        var refreshed = await RefreshedTokenAsync(Token(VersionedClaims(ExistingUserId, "0")));
+        _afterAuthentication = () => { };
+        SetVersion(1);
+
+        (await StatusAsync(refreshed)).Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task RefreshToken_WithoutTheVersionClaim_WorksAtVersionZero()
+    {
+        var refreshed = await RefreshedTokenAsync(TokenFor(ExistingUserId));
+
+        (await StatusAsync(refreshed)).Should().Be(HttpStatusCode.OK);
+    }
+
+    private void SetVersion(int version) =>
+        _db.Ado.ExecuteCommand($"UPDATE Users SET SessionVersion = {version}");
+
+    private async Task<string> RefreshedTokenAsync(string token)
+    {
+        var response = await RefreshAsync(token);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("successful").GetBoolean().Should().BeTrue();
+        return body.GetProperty("data").GetProperty("token").GetString()!;
+    }
+
+    // The path and the body are those of the installed app versions.
+    private Task<HttpResponseMessage> RefreshAsync(string? token) =>
+        SendAsync(HttpMethod.Post, "/account/refreshToken", token, JsonContent.Create(new { }));
+
+    private async Task<HttpStatusCode> StatusAsync(string token) =>
+        (await GetAsync("/protected", token)).StatusCode;
+
+    private Task<HttpResponseMessage> GetAsync(string path, string token) =>
+        SendAsync(HttpMethod.Get, path, token);
+
+    private Task<HttpResponseMessage> SendAsync(
+        HttpMethod method, string path, string? token, HttpContent? content = null)
+    {
+        var request = new HttpRequestMessage(method, path) { Content = content };
+        if (token != null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
         return _client.SendAsync(request);
     }
+
+    private static Claim[] VersionedClaims(int userId, string version) =>
+    [
+        .. TokenHelper.ClaimsGenerator(userId, userId.ToString(), "user@example.com"),
+        new Claim(SessionClaims.VersionClaimType, version),
+    ];
 
     private static string TokenFor(int userId) =>
         Token(TokenHelper.ClaimsGenerator(userId, userId.ToString(), "user@example.com"));
 
     private static string Token(params Claim[] claims) =>
-        TokenHelper.JwtTokenGenerator(claims, Jwt.Issuer, Jwt.SymmetricSecurityKey, 1);
+        TokenHelper.JwtTokenGenerator(claims, Jwt.Issuer, Jwt.SymmetricSecurityKey, Jwt.TokenExpiresInDays);
 }
