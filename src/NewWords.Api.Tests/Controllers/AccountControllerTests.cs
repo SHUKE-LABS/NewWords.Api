@@ -1,11 +1,13 @@
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
+using Api.Framework.Models;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using NewWords.Api.Exceptions;
 using NewWords.Api.Models.DTOs.Account;
@@ -180,6 +182,7 @@ public class AccountControllerTests
             deletionService.Object,
             emailVerificationService?.Object ?? Mock.Of<IEmailVerificationService>(),
             Mock.Of<IPasswordResetService>(),
+            Options.Create(new JwtConfig()),
             Mock.Of<ILogger<AccountController>>())
         {
             ControllerContext = new ControllerContext

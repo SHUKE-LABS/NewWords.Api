@@ -161,6 +161,10 @@ relay addresses never link an existing account by email, but create a new accoun
 - Raising `Users.SessionVersion` by one ends all sessions of that user. Only a password reset does this.
 - Build the claims of any new kind of user JWT with `SessionClaims.Create`, or it stops working once
   the user's version is above 0.
+- `POST /account/refreshToken` returns a new JWT with the normal lifetime in `data.token`, so an active
+  session does not expire. It copies the user id, email and version from the presented JWT
+  (`SessionClaims.Renew`) and never reads the current version: a refresh that runs during a password
+  reset must not turn an ended session into a valid one. The presented JWT stays valid.
 - Update only the `Users` columns you change. Writing a whole row that was read earlier can restore
   the old password and version.
 
