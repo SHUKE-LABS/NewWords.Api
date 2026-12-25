@@ -68,6 +68,8 @@ jobs:
           APP_STORE_KEY_ID: ${{ vars.PRODUCTION_APP_STORE_KEY_ID }}
           APP_STORE_ISSUER_ID: ${{ vars.PRODUCTION_APP_STORE_ISSUER_ID }}
           APP_STORE_PRIVATE_KEY_B64: ${{ secrets.PRODUCTION_APP_STORE_PRIVATE_KEY_B64 }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_B64: ${{ secrets.PRODUCTION_GOOGLE_PLAY_SERVICE_ACCOUNT_B64 }}
+          GOOGLE_PLAY_ALLOWED_PRODUCT_IDS: ${{ vars.PRODUCTION_GOOGLE_PLAY_ALLOWED_PRODUCT_IDS }}
         run: |
           dotnet publish --configuration Release --output ./publish
           # Ship the migration scripts + runner so the deploy can apply pending
@@ -127,6 +129,16 @@ jobs:
             echo "::warning::PRODUCTION_APP_STORE_PRIVATE_KEY_B64 is empty; keeping the App Store private-key placeholder."
           else
             sed -i "s|APPLE_APP_STORE_PRIVATE_KEY|$APP_STORE_PRIVATE_KEY_B64|g" ./publish/appsettings.json
+          fi
+          if [ -z "$GOOGLE_PLAY_SERVICE_ACCOUNT_B64" ]; then
+            echo "::warning::PRODUCTION_GOOGLE_PLAY_SERVICE_ACCOUNT_B64 is empty; keeping the Google Play service-account placeholder."
+          else
+            sed -i "s|GOOGLE_PLAY_SERVICE_ACCOUNT_B64|$GOOGLE_PLAY_SERVICE_ACCOUNT_B64|g" ./publish/appsettings.json
+          fi
+          if [ -z "$GOOGLE_PLAY_ALLOWED_PRODUCT_IDS" ]; then
+            echo "::warning::PRODUCTION_GOOGLE_PLAY_ALLOWED_PRODUCT_IDS is empty; keeping the Google Play product-IDs placeholder."
+          else
+            sed -i "s|GOOGLE_PLAY_ALLOWED_PRODUCT_IDS|$GOOGLE_PLAY_ALLOWED_PRODUCT_IDS|g" ./publish/appsettings.json
           fi
           if [ -z "$SEQ_API_KEY" ]; then
             echo "::warning::PRODUCTION_SEQ_API_KEY is empty; keeping the Seq API-key placeholder."

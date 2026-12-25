@@ -11,7 +11,7 @@ available; manual grants and legacy rows may leave them null.
  UserId                | int         | NO   |         | Owning user (unique)
  PremiumExpiresAt      | bigint      | YES  | NULL    | Unix seconds; premium iff non-null and > now
  Store                 | varchar(32) | YES  | NULL    | Granting store (e.g. appstore, playstore)
- OriginalTransactionId | varchar(255)| YES  | NULL    | Store transaction id for renewal/refund correlation
+ OriginalTransactionId | varchar(255)| YES  | NULL    | Store transaction id for renewal/refund correlation; for playstore, the SHA-256 (hex) of the purchase token
  ProductId             | varchar(255)| YES  | NULL    | Verified store product id (e.g. premium_monthly or premium_yearly)
  CreatedAt             | bigint      | NO   |         | Unix seconds
  UpdatedAt             | bigint      | NO   |         | Unix seconds

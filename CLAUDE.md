@@ -77,6 +77,7 @@ Production deploy is **manually gated**, not push-triggered. A merge to `master`
 - **SupportedLanguages**: Array of supported language codes and names
 - **AllowedCorsOrigins**: CORS configuration for frontend integration
 - **AppStore**: Apple App Store Server API credentials for receipt verification (see below)
+- **GooglePlay**: Google Play purchase verification credentials and product IDs (see below)
 - **AppleSignIn**: Sign in with Apple identity-token and token-endpoint credentials (see below)
 - **Redis**: Redis-backed dynamic configuration source (see below)
 
@@ -130,7 +131,16 @@ Clients submit a StoreKit 2 transaction id to `POST /Entitlement/VerifyApple`; t
 - **Production channel**: the manually gated `deploy_to_production.yml` workflow keeps the bundle ID `com.shukebeta.newwords` in source and substitutes repository variables `PRODUCTION_APP_STORE_KEY_ID` and `PRODUCTION_APP_STORE_ISSUER_ID`, plus the base64 `.p8` repository secret `PRODUCTION_APP_STORE_PRIVATE_KEY_B64`. Missing values warn and leave placeholders in place; they do not fail startup.
 - **Not validated at boot.** Unlike the LLM keys (`AgentApiKeyValidator`, issue #6), Apple creds are deliberately **not** fail-fast: iOS is not live yet, so a missing/placeholder key must not crash-loop the service. The endpoint returns error `42902` ("not configured") until real creds are set.
 - **Sandbox coverage**: grant/reject logic and the Production→Sandbox fallback are covered by mocked-verifier tests plus stub-handler tests through the real Mimo client; the tests use a deterministic signed fixture, while a real Apple sandbox verification still requires live credentials and remains a manual step (not run in CI).
-- **Follow-ups (out of scope here)**: Google Play verification (#24; entitlement store is already store-agnostic) and App Store Server Notifications V2 webhook (for server-side renewal/refund tracking).
+- **Follow-ups (out of scope here)**: App Store Server Notifications V2 webhook (for server-side renewal/refund tracking).
+
+### Google Play Purchase Verification (issue #150)
+Clients submit a Play Billing purchase token to `POST /Entitlement/VerifyGoogle`; the backend reads it with `purchases.subscriptionsv2.get` and, for an active subscription to an allowed product, upserts the entitlement (`store = "playstore"`). Restore reuses the same endpoint. Every other result grants nothing and returns error code `42907` (`GoogleVerificationFailedErrorCode`). The client acknowledges the purchase after the server accepts it.
+
+- **`GooglePlay` config section** (read per call, not validated at boot; the endpoint returns `42907` while a value is empty or a placeholder): `PackageName`, `ServiceAccountJsonB64` (base64 of the service-account JSON key) and `AllowedProductIds` (comma-separated).
+- **Redis override keys**: `newwords.api:GooglePlay:PackageName`, `:ServiceAccountJsonB64`, `:AllowedProductIds`.
+- **Production channel**: `deploy_to_production.yml` keeps the package name `com.shukebeta.newwords` in source and substitutes the repository variable `PRODUCTION_GOOGLE_PLAY_ALLOWED_PRODUCT_IDS` and the repository secret `PRODUCTION_GOOGLE_PLAY_SERVICE_ACCOUNT_B64`. Missing values warn and leave placeholders in place.
+- **Ownership**: a purchase belongs to the first account that verifies it, as for the App Store. `OriginalTransactionId` holds the SHA-256 of the token, because tokens are case-sensitive and may not fit the column. A token linked to an earlier one (plan change, resubscription) must have the same owner.
+- **Not covered**: real-time developer notifications (renewals and refunds).
 
 ### Sign in with Apple (issue #65)
 

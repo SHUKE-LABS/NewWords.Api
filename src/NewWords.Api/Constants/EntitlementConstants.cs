@@ -34,15 +34,28 @@ namespace NewWords.Api.Constants
 
         /// <summary>
         /// The <see cref="Entities.UserEntitlement.Store"/> discriminator value for grants that
-        /// come from the Apple App Store. Pairs with a future "playstore" value for the Google
-        /// Play follow-up (#24). Internal only — not surfaced in <c>EntitlementStatusDto</c>.
+        /// come from the Apple App Store. Internal only — not surfaced in
+        /// <c>EntitlementStatusDto</c>.
         /// </summary>
         public const string AppleStore = "appstore";
 
-        /// <summary>The Apple product identifier for the monthly subscription.</summary>
+        /// <summary>
+        /// Distinct business error code returned when a Google Play purchase cannot be verified,
+        /// is not an active subscription to an allowed product, belongs to another account, or
+        /// when server-side Google Play verification is not configured.
+        /// </summary>
+        public const int GoogleVerificationFailedErrorCode = 42907;
+
+        /// <summary>
+        /// The <see cref="Entities.UserEntitlement.Store"/> discriminator value for grants that
+        /// come from Google Play.
+        /// </summary>
+        public const string GooglePlayStore = "playstore";
+
+        /// <summary>The monthly subscription product identifier, the same in both stores.</summary>
         public const string AppleMonthlyProductId = "premium_monthly";
 
-        /// <summary>The Apple product identifier for the yearly subscription.</summary>
+        /// <summary>The yearly subscription product identifier, the same in both stores.</summary>
         public const string AppleYearlyProductId = "premium_yearly";
 
         /// <summary>The status value returned for a monthly premium subscription.</summary>

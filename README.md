@@ -49,7 +49,7 @@ non-null and still in the future; otherwise they are **free**.
   manual, or unknown-product entitlements.
 
 Apple receipt verification populates the entitlement row through `POST /Entitlement/VerifyApple`;
-Google Play verification remains a separate ticket.
+Google Play purchases use `POST /Entitlement/VerifyGoogle`.
 
 ## Explanation speech ranges
 
@@ -171,4 +171,22 @@ Production HTTP 401; a Sandbox failure still rejects the transaction.
 3. Store the base64-encoded App Store `.p8` key as the repository secret
    `PRODUCTION_APP_STORE_PRIVATE_KEY_B64`.
 4. Run the manually gated `Deploy NewWords.Api to production` workflow. Empty values emit a named
+   warning and leave placeholders in place; they do not crash-loop the service.
+
+## Google Play subscriptions
+
+`POST /Entitlement/VerifyGoogle` reads the purchase token with the Play Developer API
+(`purchases.subscriptionsv2.get`) and grants premium until the subscription expires. Until the
+settings below are set, it refuses every purchase with error `42907`.
+
+### Production operator steps
+
+1. The committed Android package name is `com.shukebeta.newwords`.
+2. In Google Cloud, enable the Google Play Android Developer API and create a service account with a
+   JSON key. In Play Console, give that account access to the app's orders and subscriptions.
+3. Set the repository variable `PRODUCTION_GOOGLE_PLAY_ALLOWED_PRODUCT_IDS` to the comma-separated
+   subscription product IDs, for example `premium_monthly,premium_yearly`.
+4. Store the JSON key as the repository secret `PRODUCTION_GOOGLE_PLAY_SERVICE_ACCOUNT_B64`, encoded
+   as base64 on one line (`base64 -w0 key.json`).
+5. Run the manually gated `Deploy NewWords.Api to production` workflow. Empty values emit a named
    warning and leave placeholders in place; they do not crash-loop the service.
