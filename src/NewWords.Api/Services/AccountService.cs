@@ -29,5 +29,13 @@ namespace NewWords.Api.Services
                 user => user.Id == userId);
             return updatedRows == 1;
         }
+
+        public async Task<bool> SignOutEverywhereAsync(long userId)
+        {
+            var updatedRows = await _userRepository.UpdateAsync(
+                user => new User { SessionVersion = user.SessionVersion + 1 },
+                candidate => candidate.Id == userId && candidate.DeletedAt == null);
+            return updatedRows == 1;
+        }
     }
 }

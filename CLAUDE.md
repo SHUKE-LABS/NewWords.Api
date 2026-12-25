@@ -158,7 +158,8 @@ relay addresses never link an existing account by email, but create a new accoun
 
 - Every user JWT carries the `session_version` claim (`SessionClaims`). `[Authorize]` endpoints
   return 401 when it differs from `Users.SessionVersion`. A JWT without the claim counts as version 0.
-- Raising `Users.SessionVersion` by one ends all sessions of that user. Only a password reset does this.
+- Raising `Users.SessionVersion` by one ends all sessions of that user. A password reset and
+  `POST /account/signOutEverywhere` do this; the latter also ends the session that calls it.
 - Build the claims of any new kind of user JWT with `SessionClaims.Create`, or it stops working once
   the user's version is above 0.
 - `POST /account/refreshToken` returns a new JWT with the normal lifetime in `data.token`, so an active
