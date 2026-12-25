@@ -91,6 +91,7 @@ CREATE TABLE `Users` (
   `Gravatar` varchar(255) DEFAULT NULL,
   `Salt` varchar(64) NOT NULL,
   `PasswordHash` varchar(200) NOT NULL,
+  `SessionVersion` int NOT NULL DEFAULT '0',
   `NativeLanguage` varchar(20) NOT NULL,
   `CurrentLearningLanguage` varchar(20) NOT NULL,
   `LanguageSetupCompleted` tinyint(1) NOT NULL DEFAULT '1',

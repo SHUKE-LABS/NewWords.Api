@@ -17,7 +17,7 @@ This is a .NET 8 Web API solution with a clean architecture pattern:
 
 ### Key Components
 - **Entity Framework**: Uses SqlSugar ORM for database operations with MySQL
-- **Authentication**: JWT Bearer token authentication; each token's user must still exist, otherwise `[Authorize]` endpoints return 401 (`JwtAuthenticationExtensions`)
+- **Authentication**: JWT Bearer token authentication; each token's user must still exist and its session must not have ended, otherwise `[Authorize]` endpoints return 401 (`JwtAuthenticationExtensions`; see "JWT sessions")
 - **LLM Integration**: Multi-provider AI service using OpenAI first and OpenRouter fallback for explanations, stories, and language detection
 - **Language Support**: 25+ supported languages for vocabulary learning
 - **Repository Pattern**: Generic repository base classes for data access
@@ -153,6 +153,16 @@ relay addresses never link an existing account by email, but create a new accoun
   accounts use the current JWT session without a second provider sign-in. Legacy `idToken` fields
   are ignored. Apple refresh-token revocation failures are logged and never block local account
   deletion.
+
+### JWT sessions (issue #144)
+
+- Every user JWT carries the `session_version` claim (`SessionClaims`). `[Authorize]` endpoints
+  return 401 when it differs from `Users.SessionVersion`. A JWT without the claim counts as version 0.
+- Raising `Users.SessionVersion` by one ends all sessions of that user. Only a password reset does this.
+- Build the claims of any new kind of user JWT with `SessionClaims.Create`, or it stops working once
+  the user's version is above 0.
+- Update only the `Users` columns you change. Writing a whole row that was read earlier can restore
+  the old password and version.
 
 ### Free-word cap policy for legacy accounts (issue #47)
 The 500-word free cap applies uniformly to every non-premium account, including accounts created

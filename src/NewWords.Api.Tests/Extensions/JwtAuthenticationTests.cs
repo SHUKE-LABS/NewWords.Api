@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using NewWords.Api.Exceptions;
 using NewWords.Api.Extensions;
 using NewWords.Api.Repositories;
+using NewWords.Api.Services;
 using SqlSugar;
 using Xunit;
 
@@ -52,6 +53,7 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
                 Salt TEXT NOT NULL DEFAULT '',
                 Gravatar TEXT NOT NULL DEFAULT '',
                 PasswordHash TEXT NOT NULL DEFAULT '',
+                SessionVersion INTEGER NOT NULL DEFAULT 0,
                 NativeLanguage TEXT NOT NULL DEFAULT 'zh',
                 CurrentLearningLanguage TEXT NOT NULL DEFAULT 'en',
                 LanguageSetupCompleted INTEGER NOT NULL DEFAULT 1,
@@ -100,6 +102,34 @@ public sealed class JwtAuthenticationTests : IAsyncLifetime
         var response = await GetAsync("/protected", TokenFor(userId));
 
         response.StatusCode.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(0, HttpStatusCode.OK)]
+    [InlineData(1, HttpStatusCode.Unauthorized)]
+    public async Task ProtectedEndpoint_CountsATokenWithoutTheVersionClaimAsVersionZero(
+        int userVersion, HttpStatusCode expected)
+    {
+        _db.Ado.ExecuteCommand($"UPDATE Users SET SessionVersion = {userVersion}");
+
+        var response = await GetAsync("/protected", TokenFor(ExistingUserId));
+
+        response.StatusCode.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("abc")]
+    [InlineData("00")]
+    [InlineData("1")]
+    public async Task ProtectedEndpoint_RejectsAnyOtherVersionAtVersionZero(string version)
+    {
+        var claims = TokenHelper.ClaimsGenerator(ExistingUserId, "1", "existing@example.com")
+            .Append(new Claim(SessionClaims.VersionClaimType, version));
+
+        var response = await GetAsync("/protected", Token(claims.ToArray()));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Fact]

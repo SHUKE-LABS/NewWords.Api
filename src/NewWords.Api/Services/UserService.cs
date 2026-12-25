@@ -1,3 +1,4 @@
+using NewWords.Api.Entities;
 using NewWords.Api.Models.DTOs.User;
 using NewWords.Api.Services.interfaces;
 
@@ -37,42 +38,19 @@ namespace NewWords.Api.Services
 
         public async Task<bool> UpdateUserProfileAsync(long userId, UpdateProfileRequestDto updateDto)
         {
-            // Find the user first
-            var user = await _userRepository.GetByIdAsync(userId);
-            if (user == null)
-            {
-                return false; // User not found
-            }
+            var nativeLanguage = updateDto.NativeLanguage;
+            var learningLanguage = updateDto.CurrentLearningLanguage;
 
-            var originalNativeLanguage = user.NativeLanguage;
-            var originalLearningLanguage = user.CurrentLearningLanguage;
-            var originalLanguageSetupCompleted = user.LanguageSetupCompleted;
-
-            // Update allowed fields
-            user.NativeLanguage = updateDto.NativeLanguage;
-            user.CurrentLearningLanguage = updateDto.CurrentLearningLanguage;
-            user.LanguageSetupCompleted = true;
-
-            try
-            {
-                // Update the entity and completion flag together in one write.
-                var result = await _userRepository.UpdateAsync(user);
-                if (!result)
+            // Only these columns: writing a whole row that was read earlier could undo a password reset.
+            var updatedRows = await _userRepository.UpdateAsync(
+                _ => new User
                 {
-                    user.NativeLanguage = originalNativeLanguage;
-                    user.CurrentLearningLanguage = originalLearningLanguage;
-                    user.LanguageSetupCompleted = originalLanguageSetupCompleted;
-                }
-
-                return result;
-            }
-            catch
-            {
-                user.NativeLanguage = originalNativeLanguage;
-                user.CurrentLearningLanguage = originalLearningLanguage;
-                user.LanguageSetupCompleted = originalLanguageSetupCompleted;
-                throw;
-            }
+                    NativeLanguage = nativeLanguage,
+                    CurrentLearningLanguage = learningLanguage,
+                    LanguageSetupCompleted = true,
+                },
+                user => user.Id == userId);
+            return updatedRows == 1;
         }
     }
 }

@@ -54,24 +54,9 @@ namespace NewWords.Api.Services
                 CreatedAt = DateTime.Now.ToUnixTimeSeconds(),
             };
 
-            var id = await userRepository.InsertReturnIdentityAsync(newUser);
+            newUser.Id = checked((int)await userRepository.InsertReturnIdentityAsync(newUser));
 
-            var claims = TokenHelper.ClaimsGenerator(id, id.ToString(), newUser.Email); // Use newUser.Email for consistency
-            var token = TokenHelper.JwtTokenGenerator(claims, jwtConfig.Issuer, jwtConfig.SymmetricSecurityKey, jwtConfig.TokenExpiresInDays);
-
-            // Populate UserId in newUser object after insertion if it's not automatically handled by the ORM
-            // Assuming 'id' is the UserId. If newUser object is tracked by ORM and 'id' is assigned to its UserId property, this is fine.
-            // For clarity, explicitly assign if needed, e.g., newUser.UserId = id; (if User entity has UserId property)
-
-            return new UserSession
-            {
-                Token = token,
-                UserId = id, // Assuming 'id' is the UserId
-                Email = newUser.Email,
-                NativeLanguage = newUser.NativeLanguage,
-                CurrentLearningLanguage = newUser.CurrentLearningLanguage,
-                LanguageSetupCompleted = newUser.LanguageSetupCompleted
-            };
+            return _CreateSession(newUser, jwtConfig);
         }
 
         public async Task<UserSession> LoginAsync(LoginRequest loginRequest, JwtConfig jwtConfig)
@@ -105,12 +90,8 @@ namespace NewWords.Api.Services
 
             failedLoginRateLimiter.Clear(user.Id);
 
-            var claims = TokenHelper.ClaimsGenerator(user.Id, user.Id.ToString(), user.Email);
-            var token = TokenHelper.JwtTokenGenerator(claims, jwtConfig.Issuer, jwtConfig.SymmetricSecurityKey, jwtConfig.TokenExpiresInDays);
-            return new UserSession()
-            {
-                Token = token,
-            }.From(validateResult.user!);
+            // The row whose password was verified: a reset since then makes this session invalid.
+            return _CreateSession(validateResult.user!, jwtConfig);
         }
 
         public async Task<UserSession> GoogleLoginAsync(GoogleLoginRequest request, JwtConfig jwtConfig)
@@ -130,17 +111,7 @@ namespace NewWords.Api.Services
                 throw new BusinessException("Sorry, your account has been deleted");
             }
 
-            var claims = TokenHelper.ClaimsGenerator(user.Id, user.Id.ToString(), user.Email);
-            var token = TokenHelper.JwtTokenGenerator(
-                claims,
-                jwtConfig.Issuer,
-                jwtConfig.SymmetricSecurityKey,
-                jwtConfig.TokenExpiresInDays);
-
-            return new UserSession
-            {
-                Token = token,
-            }.From(user);
+            return _CreateSession(user, jwtConfig);
         }
 
         public async Task<UserSession> AppleLoginAsync(AppleLoginRequest request, JwtConfig jwtConfig)
@@ -161,16 +132,18 @@ namespace NewWords.Api.Services
                 throw new BusinessException("Sorry, your account has been deleted");
             }
 
-            var claims = TokenHelper.ClaimsGenerator(user.Id, user.Id.ToString(), user.Email);
-            var token = TokenHelper.JwtTokenGenerator(
-                claims,
-                jwtConfig.Issuer,
-                jwtConfig.SymmetricSecurityKey,
-                jwtConfig.TokenExpiresInDays);
+            return _CreateSession(user, jwtConfig);
+        }
 
+        private static UserSession _CreateSession(User user, JwtConfig jwtConfig)
+        {
             return new UserSession
             {
-                Token = token,
+                Token = TokenHelper.JwtTokenGenerator(
+                    SessionClaims.Create(user),
+                    jwtConfig.Issuer,
+                    jwtConfig.SymmetricSecurityKey,
+                    jwtConfig.TokenExpiresInDays),
             }.From(user);
         }
 

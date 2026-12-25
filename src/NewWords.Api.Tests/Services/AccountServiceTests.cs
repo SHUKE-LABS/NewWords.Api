@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using FluentAssertions;
 using Moq;
 using NewWords.Api.Entities;
@@ -10,45 +11,24 @@ namespace NewWords.Api.Tests.Services;
 
 public class AccountServiceTests
 {
-    [Fact]
-    public async Task UpdateUserLanguagesAsync_MarksLanguageSetupCompletedWhenValuesDoNotChange()
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public async Task UpdateUserLanguagesAsync_CompletesLanguageSetupAndReportsWhetherTheUserWasFound(
+        int updatedRows, bool expected)
     {
-        var user = new User
-        {
-            Id = 7,
-            NativeLanguage = "en",
-            CurrentLearningLanguage = "en",
-        };
+        var written = new User();
         var repository = new Mock<IUserRepository>();
-        repository.Setup(item => item.GetByIdAsync(7)).ReturnsAsync(user);
-        repository.Setup(item => item.UpdateAsync(user)).ReturnsAsync(true);
-        var service = new AccountService(repository.Object);
-
-        var result = await service.UpdateUserLanguagesAsync(
-            7,
-            new UpdateLanguagesRequestDto
+        repository
+            .Setup(item => item.UpdateAsync(
+                It.IsAny<Expression<Func<User, User>>>(), It.IsAny<Expression<Func<User, bool>>>()))
+            .Callback((Expression<Func<User, User>> set, Expression<Func<User, bool>> where) =>
             {
-                NativeLanguage = "en",
-                LearningLanguage = "en",
-            });
-
-        result.Should().BeTrue();
-        user.LanguageSetupCompleted.Should().BeTrue();
-        repository.Verify(item => item.UpdateAsync(user), Times.Once);
-    }
-
-    [Fact]
-    public async Task UpdateUserLanguagesAsync_FailedUpdateReturnsFalseWithoutSecondWrite()
-    {
-        var user = new User
-        {
-            Id = 7,
-            NativeLanguage = "zh-CN",
-            CurrentLearningLanguage = "en",
-        };
-        var repository = new Mock<IUserRepository>();
-        repository.Setup(item => item.GetByIdAsync(7)).ReturnsAsync(user);
-        repository.Setup(item => item.UpdateAsync(user)).ReturnsAsync(false);
+                written = set.Compile()(new User());
+                where.Compile()(new User { Id = 7 }).Should().BeTrue();
+                where.Compile()(new User { Id = 8 }).Should().BeFalse();
+            })
+            .ReturnsAsync(updatedRows);
         var service = new AccountService(repository.Object);
 
         var result = await service.UpdateUserLanguagesAsync(
@@ -59,11 +39,10 @@ public class AccountServiceTests
                 LearningLanguage = "en",
             });
 
-        result.Should().BeFalse();
-        user.NativeLanguage.Should().Be("zh-CN");
-        user.CurrentLearningLanguage.Should().Be("en");
-        user.LanguageSetupCompleted.Should().BeFalse();
-        repository.Verify(item => item.UpdateAsync(user), Times.Once);
+        result.Should().Be(expected);
+        written.NativeLanguage.Should().Be("zh-CN");
+        written.CurrentLearningLanguage.Should().Be("en");
+        written.LanguageSetupCompleted.Should().BeTrue();
     }
 
     [Fact]
