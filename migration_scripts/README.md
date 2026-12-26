@@ -5,10 +5,15 @@ This directory contains all database migration scripts for the NewWords.Api proj
 ## How migrations are applied (issue #41)
 
 Production deploys apply pending migrations **automatically**. `apply_migrations.sh`
-runs on the VPS during deploy — after the files are copied, before the service
-restarts — via the *Apply DB migrations* step in
+runs on the VPS during deploy — from the new release directory, before the switch
+to it — via the *Apply DB migrations* step in
 `.github/workflows/deploy_to_production.yml`. If it fails, the deploy fails
 **before** the restart, so the new code never starts against a stale schema.
+
+**Only add.** The previous release serves while migrations run, and again after a
+rollback, which does not undo them. New columns are nullable or have a default. Drop
+or rename a column or table in a later release, once no kept release uses it. See
+[Production deployment and rollback](../documents/production-deployment.md).
 
 The runner is ledger-based and idempotent:
 

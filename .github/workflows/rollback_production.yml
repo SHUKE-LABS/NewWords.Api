@@ -1,0 +1,42 @@
+name: Roll back production
+
+# Switches production to a release that is still on the host: no build and no
+# migration. See documents/production-deployment.md.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release directory name; empty goes back to the previous release
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: bash deploy/setup-ssh.sh
+
+      - name: Roll back
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: ssh production "bash -s rollback ${RELEASE@Q}" < deploy/release.sh
