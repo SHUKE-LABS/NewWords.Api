@@ -239,6 +239,7 @@ The application uses NLog with Seq integration for centralized logging:
 - **File Logging**: Local log files in `logs/` directory
 - **Console Logging**: Development console output
 - **Seq Logging**: Centralized structured logging to Seq server
+- **Asynchronous targets**: requests only queue their log lines, so a slow Seq does not delay them. Each target queues up to 10,000 lines and drops new ones when full. The queues are flushed when the host stops, which takes up to 15 s while Seq hangs
 
 ### Structured Logging Properties
 - **Environment**: Automatically detects from `ASPNETCORE_ENVIRONMENT`
