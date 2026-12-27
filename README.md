@@ -86,13 +86,28 @@ names its sign-in method instead. A mail that cannot be sent is only logged.
 
 The link opens `GET /Account/ResetPassword?token=...`, a small page that posts the new password (at
 least 6 characters) to the same path. A successful reset also marks the email as verified and clears
-the failed-login limit. Sessions on other devices stay valid until their token expires.
+the failed-login limit, and it ends every session of the account.
 
 Mail uses the Resend settings above, plus:
 
 - `EmailVerification:PasswordResetUrl`: absolute URL of the reset page.
 - `Auth:PasswordResetRequestLimitPerHour`: reset mails per account per rolling hour (default 3), read
   live. Like the other hourly limits, the count is kept in memory and restarts with the service.
+
+## First password for a Google or Apple account
+
+`POST /Account/SetPassword` sets the password of the signed-in account when it has none, so that
+email and password login works too. It never replaces a password. The body is
+`{"newPassword":"...","provider":"google","idToken":"..."}`: `provider` is `google` or `apple`, and
+`idToken` is a new ID token of a Google or Apple account that is already linked to this account.
+Sessions and provider links stay as they are.
+
+| `errorCode` | Meaning |
+| --- | --- |
+| `40301` | The ID token is missing, invalid, or not linked to this account |
+| `40902` | The account already has a password |
+
+A password that is too short gives the default error code and a message, as in the password reset.
 
 ## Google sign-in
 

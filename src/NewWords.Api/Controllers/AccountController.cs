@@ -197,6 +197,24 @@ namespace NewWords.Api.Controllers
         }
 
         /// <summary>
+        /// Sets the first password of an account that has none, confirmed by a new ID token of its linked
+        /// Google or Apple account. Returns error 40301 when the token does not confirm the account and
+        /// 40902 when the account already has a password.
+        /// </summary>
+        [HttpPost]
+        public async Task<ApiResult> SetPassword(SetPasswordRequest request)
+        {
+            var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(userIdString, out var userId))
+            {
+                throw new BusinessException("Invalid user ID.");
+            }
+
+            await accountService.SetFirstPasswordAsync(userId, request);
+            return Success("Password set successfully.");
+        }
+
+        /// <summary>
         /// Permanently deletes the authenticated user's account and personal data.
         /// Password accounts must provide their password in the optional JSON body; passwordless
         /// Google or Apple accounts may send an empty body. Legacy ID-token fields are ignored.

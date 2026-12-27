@@ -29,6 +29,7 @@ This is a .NET 8 Web API solution with a clean architecture pattern:
 - **LanguageService**: Handles AI-powered word explanations and language detection using configurable agents
 - **AuthService**: JWT authentication and user management
 - **PasswordResetService**: Emailed single-use reset links and the page behind them (`/Account/RequestPasswordReset`, `/Account/ResetPassword`)
+- **AccountService**: Language preferences, signing out everywhere, and the first password of a Google- or Apple-only account (`POST /Account/SetPassword`, confirmed by a linked ID token; error `40301` when it is not confirmed, `40902` when a password exists)
 - **ConfigurationService**: Manages LLM agent configurations and provider settings
 
 ## Development Commands
