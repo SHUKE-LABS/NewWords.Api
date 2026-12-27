@@ -1,10 +1,12 @@
 using System.Linq.Expressions;
+using Api.Framework;
 using FluentAssertions;
 using Moq;
 using NewWords.Api.Entities;
 using NewWords.Api.Models.DTOs.User;
 using NewWords.Api.Repositories;
 using NewWords.Api.Services;
+using NewWords.Api.Services.interfaces;
 using Xunit;
 
 namespace NewWords.Api.Tests.Services;
@@ -29,7 +31,12 @@ public class AccountServiceTests
                 where.Compile()(new User { Id = 8 }).Should().BeFalse();
             })
             .ReturnsAsync(updatedRows);
-        var service = new AccountService(repository.Object);
+        var service = new AccountService(
+            repository.Object,
+            Mock.Of<IRepositoryBase<UserExternalLogin>>(),
+            Mock.Of<IGoogleIdTokenVerifier>(),
+            Mock.Of<IAppleIdTokenVerifier>(),
+            TimeProvider.System);
 
         var result = await service.UpdateUserLanguagesAsync(
             7,

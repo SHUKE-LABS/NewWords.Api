@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using NewWords.Api.Exceptions;
 using NewWords.Api.Models;
 using NewWords.Api.Services.interfaces;
+using Newtonsoft.Json;
 
 namespace NewWords.Api.Services;
 
@@ -28,12 +29,10 @@ public sealed class GoogleIdTokenVerifier(IOptions<GoogleOAuthConfig> googleOAut
                     Audience = [_googleOAuthConfig.ClientId],
                 });
         }
-        catch (InvalidJwtException)
+        catch (Exception exception) when (
+            exception is InvalidJwtException or ArgumentException or FormatException or JsonException)
         {
-            throw new BusinessException(InvalidTokenMessage);
-        }
-        catch (ArgumentException)
-        {
+            // Without the inner exception: a JSON error message can quote a part of the token.
             throw new BusinessException(InvalidTokenMessage);
         }
     }
