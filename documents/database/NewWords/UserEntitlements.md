@@ -5,6 +5,12 @@ Server-side subscription entitlement, one row per user (issue #37). A user is pr
 `OriginalTransactionId`, and `ProductId` are populated by store-receipt verification when
 available; manual grants and legacy rows may leave them null.
 
+A verified purchase replaces the row only when it expires later. Exception: a Google Play purchase
+also replaces a `playstore` row that holds the same purchase, or the purchase it is linked to after a
+plan change, when it expires earlier, because Google returns the live state. For a manual grant, set
+`Store`, `OriginalTransactionId` and `ProductId` to null; otherwise the next Google Play verification
+can shorten it.
+
  Field                 | Type        | Null | Default | Comment
 -----------------------|-------------|------|---------|---------
  Id                    | bigint      | NO   |         | Primary key, auto-increment

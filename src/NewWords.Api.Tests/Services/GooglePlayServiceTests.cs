@@ -237,6 +237,71 @@ public sealed class GooglePlayServiceTests : IDisposable
         (await VerifyAsync(token: "changed")).PremiumPeriod.Should().Be("yearly");
     }
 
+    [Fact]
+    public async Task PlanChangeWithAnEarlierExpiry_ReplacesTheOldPlan()
+    {
+        _client.Purchases[Token] = Purchase(Item("premium_monthly", _expiry));
+        await VerifyAsync();
+        var changed = Purchase(Item("premium_yearly", _expiry.AddDays(-1)));
+        changed.LinkedPurchaseToken = Token;
+        _client.Purchases["changed"] = changed;
+
+        var status = await VerifyAsync(token: "changed");
+
+        status.PremiumPeriod.Should().Be("yearly");
+        status.PremiumExpiresAt.Should().Be(_expiry.AddDays(-1).ToUnixTimeSeconds());
+        var row = Entitlements().Should().ContainSingle().Subject;
+        row.ProductId.Should().Be("premium_yearly");
+        row.OriginalTransactionId.Should().Be(GooglePlayService.GetPurchaseId("changed"));
+        row.PremiumExpiresAt.Should().Be(_expiry.AddDays(-1).ToUnixTimeSeconds());
+    }
+
+    [Fact]
+    public async Task SamePurchaseWithAnEarlierExpiry_UpdatesTheRow()
+    {
+        _client.Purchases[Token] = Purchase(Item("premium_yearly", _expiry));
+        await VerifyAsync();
+        _client.Purchases[Token] = Purchase(Item("premium_monthly", _expiry.AddDays(-1)));
+
+        await VerifyAsync();
+
+        var row = Entitlements().Should().ContainSingle().Subject;
+        row.ProductId.Should().Be("premium_monthly");
+        row.PremiumExpiresAt.Should().Be(_expiry.AddDays(-1).ToUnixTimeSeconds());
+    }
+
+    [Theory]
+    [InlineData(null, null, null)] // manual grant
+    [InlineData("appstore", Token, null)] // same purchase ID, other store
+    [InlineData("playstore", "unlinked", null)]
+    [InlineData("playstore", "unlinked", "")]
+    [InlineData("playstore", "unlinked", "another")]
+    public async Task OtherRowWithALaterExpiry_StaysUnchanged(string? store, string? storedToken, string? linkedToken)
+    {
+        var stored = StoreEntitlement(
+            store, storedToken == null ? null : GooglePlayService.GetPurchaseId(storedToken));
+        var purchase = Purchase(Item("premium_monthly", _expiry));
+        purchase.LinkedPurchaseToken = linkedToken;
+        _client.Purchases[Token] = purchase;
+
+        await VerifyAsync();
+
+        Entitlements().Should().ContainSingle().Which.Should().BeEquivalentTo(stored);
+    }
+
+    [Fact]
+    public async Task RejectedVerification_LeavesTheStoredPurchaseUnchanged()
+    {
+        var stored = StoreEntitlement("playstore", GooglePlayService.GetPurchaseId(Token));
+        _client.Purchases[Token] = Purchase(
+            "SUBSCRIPTION_STATE_EXPIRED", null, Item("premium_monthly", _expiry));
+
+        var act = () => VerifyAsync();
+
+        await act.Should().ThrowAsync<BusinessException>();
+        Entitlements().Should().ContainSingle().Which.Should().BeEquivalentTo(stored);
+    }
+
     [Theory]
     [InlineData("GooglePlay:PackageName", "")]
     [InlineData("GooglePlay:ServiceAccountJsonB64", "")]
@@ -292,6 +357,21 @@ public sealed class GooglePlayServiceTests : IDisposable
 
     private Task<EntitlementStatusDto> VerifyAsync(int userId = UserId, string token = Token)
         => CreateService(Settings()).VerifyAndGrantAsync(userId, token);
+
+    private UserEntitlement StoreEntitlement(string? store, string? purchaseId)
+    {
+        _db.Insertable(new UserEntitlement
+        {
+            UserId = UserId,
+            PremiumExpiresAt = _expiry.AddDays(300).ToUnixTimeSeconds(),
+            Store = store,
+            OriginalTransactionId = purchaseId,
+            ProductId = "premium_yearly",
+            CreatedAt = 111,
+            UpdatedAt = 222
+        }).ExecuteCommand();
+        return Entitlements().Single();
+    }
 
     private List<UserEntitlement> Entitlements() => _db.Queryable<UserEntitlement>().ToList();
 

@@ -36,5 +36,18 @@ namespace NewWords.Api.Services.interfaces
             string? store,
             string? originalTransactionId,
             string? productId);
+
+        /// <summary>
+        /// Like <see cref="UpsertAsync"/>, for a purchase whose live state was just read from the
+        /// store. If the row holds the same purchase, or the one it replaces
+        /// (<paramref name="replacedPurchaseId"/>), it is overwritten even when the new expiry is earlier.
+        /// </summary>
+        Task UpsertCurrentAsync(
+            int userId,
+            long premiumExpiresAt,
+            string store,
+            string purchaseId,
+            string productId,
+            string? replacedPurchaseId);
     }
 }

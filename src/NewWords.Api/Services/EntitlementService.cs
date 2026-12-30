@@ -47,12 +47,34 @@ namespace NewWords.Api.Services
             };
         }
 
-        public async Task UpsertAsync(
+        public Task UpsertAsync(
             int userId,
             long? premiumExpiresAt,
             string? store,
             string? originalTransactionId,
             string? productId)
+            => UpsertAsync(userId, premiumExpiresAt, store, originalTransactionId, productId, _ => false);
+
+        public Task UpsertCurrentAsync(
+            int userId,
+            long premiumExpiresAt,
+            string store,
+            string purchaseId,
+            string productId,
+            string? replacedPurchaseId)
+            => UpsertAsync(userId, premiumExpiresAt, store, purchaseId, productId,
+                existing => existing.Store == store
+                            && existing.OriginalTransactionId != null
+                            && (existing.OriginalTransactionId == purchaseId
+                                || existing.OriginalTransactionId == replacedPurchaseId));
+
+        private async Task UpsertAsync(
+            int userId,
+            long? premiumExpiresAt,
+            string? store,
+            string? originalTransactionId,
+            string? productId,
+            Func<UserEntitlement, bool> mayShorten)
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var existing = await entitlementRepository.GetFirstOrDefaultAsync(e => e.UserId == userId);
@@ -74,9 +96,10 @@ namespace NewWords.Api.Services
 
             // A stale receipt must never reduce an existing manual grant or newer renewal. Leave
             // the complete row untouched so its original store metadata remains authoritative.
-            if (!premiumExpiresAt.HasValue
-                || existing.PremiumExpiresAt.HasValue
-                    && existing.PremiumExpiresAt.Value >= premiumExpiresAt.Value)
+            if (!mayShorten(existing)
+                && (!premiumExpiresAt.HasValue
+                    || existing.PremiumExpiresAt.HasValue
+                        && existing.PremiumExpiresAt.Value >= premiumExpiresAt.Value))
             {
                 return;
             }
