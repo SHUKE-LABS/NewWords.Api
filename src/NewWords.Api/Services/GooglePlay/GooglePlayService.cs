@@ -75,14 +75,19 @@ namespace NewWords.Api.Services.GooglePlay
             }
 
             var purchaseId = GetPurchaseId(purchaseToken);
-            if (!await OwnsPurchaseAsync(userId, purchaseId, purchase.LinkedPurchaseToken))
+            var replacedPurchaseId = string.IsNullOrEmpty(purchase.LinkedPurchaseToken)
+                ? null
+                : GetPurchaseId(purchase.LinkedPurchaseToken);
+            if (!await OwnsPurchaseAsync(userId, purchaseId, replacedPurchaseId))
             {
                 throw Reject(userId, "purchase owned by another account",
                     "The Google Play subscription belongs to another account.");
             }
 
-            await entitlementService.UpsertAsync(
-                userId, expiresAt, EntitlementConstants.GooglePlayStore, purchaseId, productId);
+            // A plan change with time proration can end earlier than the plan it replaces.
+            await entitlementService.UpsertCurrentAsync(
+                userId, expiresAt, EntitlementConstants.GooglePlayStore, purchaseId, productId,
+                replacedPurchaseId);
             return await entitlementService.GetStatusAsync(userId);
         }
 
@@ -99,11 +104,11 @@ namespace NewWords.Api.Services.GooglePlay
         /// belong to the user. The linked token is checked first: a token's link never changes, so
         /// an owned token always has an owned link, and a rejected request binds nothing.
         /// </summary>
-        private async Task<bool> OwnsPurchaseAsync(int userId, string purchaseId, string? linkedPurchaseToken)
+        private async Task<bool> OwnsPurchaseAsync(int userId, string purchaseId, string? replacedPurchaseId)
         {
-            if (!string.IsNullOrEmpty(linkedPurchaseToken)
+            if (replacedPurchaseId != null
                 && !await purchaseBindingService.EnsureOwnedAsync(
-                    EntitlementConstants.GooglePlayStore, GetPurchaseId(linkedPurchaseToken), userId))
+                    EntitlementConstants.GooglePlayStore, replacedPurchaseId, userId))
             {
                 return false;
             }

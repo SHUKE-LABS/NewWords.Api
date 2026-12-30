@@ -144,6 +144,7 @@ Clients submit a Play Billing purchase token to `POST /Entitlement/VerifyGoogle`
 - **Redis override keys**: `newwords.api:GooglePlay:PackageName`, `:ServiceAccountJsonB64`, `:AllowedProductIds`.
 - **Production channel**: `deploy_to_production.yml` keeps the package name `com.shukebeta.newwords` in source and substitutes the repository variable `PRODUCTION_GOOGLE_PLAY_ALLOWED_PRODUCT_IDS` and the repository secret `PRODUCTION_GOOGLE_PLAY_SERVICE_ACCOUNT_B64`. Missing values warn and leave placeholders in place.
 - **Ownership**: a purchase belongs to the first account that verifies it, as for the App Store. `OriginalTransactionId` holds the SHA-256 of the token, because tokens are case-sensitive and may not fit the column. A token linked to an earlier one (plan change, resubscription) must have the same owner.
+- **Earlier expiry**: a plan change can end earlier than the plan it replaces. The row is overwritten if it holds the same purchase or the linked one; any other row changes only for a later expiry.
 - **Not covered**: real-time developer notifications (renewals and refunds).
 
 ### Sign in with Apple (issue #65)
